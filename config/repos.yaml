@@ -1,0 +1,62 @@
+path: D:\Source_Code\Project\do_an\github_analyst\repos
+
+repositories:
+  - name: linux
+    clone_url: https://github.com/torvalds/linux.git
+    local_path: data/repos/linux
+    enabled: true
+    description: Linux kernel - operating system kernel
+
+  - name: firefox
+    clone_url: https://github.com/mozilla-firefox/firefox.git
+    local_path: data/repos/firefox
+    enabled: true
+    description: Firefox - web browser
+
+  - name: llvm-project
+    clone_url: https://github.com/llvm/llvm-project.git
+    local_path: data/repos/llvm-project
+    enabled: true
+    description: LLVM - compiler and toolchain infrastructure
+
+  - name: tensorflow
+    clone_url: https://github.com/tensorflow/tensorflow.git
+    local_path: data/repos/tensorflow
+    enabled: true
+    description: TensorFlow - machine learning framework
+
+  - name: godot
+    clone_url: https://github.com/godotengine/godot.git
+    local_path: data/repos/godot
+    enabled: true
+    description: Godot - game engine
+
+  - name: kubernetes
+    clone_url: https://github.com/kubernetes/kubernetes.git
+    local_path: data/repos/kubernetes
+    enabled: true
+    description: Kubernetes - container orchestration platform
+
+  - name: postgres
+    clone_url: https://github.com/postgres/postgres.git
+    local_path: data/repos/postgres
+    enabled: true
+    description: PostgreSQL - relational database management system
+
+  - name: node
+    clone_url: https://github.com/nodejs/node.git
+    local_path: data/repos/node
+    enabled: true
+    description: Node.js - JavaScript runtime
+
+  - name: vscode
+    clone_url: https://github.com/microsoft/vscode.git
+    local_path: data/repos/vscode
+    enabled: true
+    description: Visual Studio Code - source code editor
+
+  - name: ClickHouse
+    clone_url: https://github.com/ClickHouse/ClickHouse.git
+    local_path: data/repos/ClickHouse
+    enabled: true
+    description: ClickHouse - column-oriented OLAP database
