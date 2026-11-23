@@ -55,8 +55,31 @@ repositories:
     enabled: true
     description: Visual Studio Code - source code editor
 
-  - name: ClickHouse
-    clone_url: https://github.com/ClickHouse/ClickHouse.git
-    local_path: data/repos/ClickHouse
+  - name: Sqlite
+    clone_url: https://github.com/sqlite/sqlite.git
+    local_path: data/repos/Sqlite
     enabled: true
-    description: ClickHouse - column-oriented OLAP database
+    description: Sqlite - serverless relational database
+
+extractor:
+  git_executable: git
+  raw_root: data/raw
+  overwrite_policy: refuse     # refuse | replace
+  repository_path: null        # null => dùng local_path của repository
+  raw_output_path: null        # null => raw_root/<repo_id>/history.raw (chỉ dùng khi chạy 1 repo)
+  stderr_log_path: null        # null => raw_root/<repo_id>/extractor.log (chỉ dùng khi chạy 1 repo)
+
+parser:
+  raw_root: data/raw
+  output_root: data/parquet
+  checkpoint_root: data/checkpoints
+  quarantine_root: data/quarantine
+  read_buffer_bytes: 4194304
+  target_fragment_bytes: 134217728
+  max_rows_per_fragment: 500000
+  max_buffered_bytes: 4294967296  # 4 GiB: buffer nhiều partition, ưu tiên tốc độ
+  max_buffered_rows: 20000000
+  compression: zstd            # zstd | snappy | uncompressed
+  compression_level: 3
+  schema_version: 1
+  resume_enabled: true
