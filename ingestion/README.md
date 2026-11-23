@@ -1,270 +1,349 @@
-# Ingestion — Git Mirror
+# Ingestion — Kiến trúc Extractor + Raw Log Parser
 
-Module quản lý mirror Git cho 10 repository được khai báo trong `config/repos.yaml`.
+Phần này mô tả kiến trúc và cách vận hành **bước thu thập dữ liệu một lần** (batch/offline) của
+Code Churn Analyzer: clone Git mirror, trích xuất raw log, rồi chuyển raw log thành Parquet.
 
-Module này chỉ chịu trách nhiệm **clone/fetch repository dưới dạng bare mirror**. Hiện tại không parse commit, không dùng PyDriller, không gửi Kafka và không tính Code Churn/Entropy.
+Module này **không** là service thường trực: không gửi Kafka, không chạy Spark job, không ghi
+ClickHouse, không tính metric nghiệp vụ. Toàn bộ thành phần ở đây được chạy chủ động bằng tay
+(hoặc bởi một job định kỳ bên ngoài) và có thể dừng/khởi động lại an toàn.
 
-## 1. Chức năng
+---
 
-- Đọc và kiểm tra cấu hình `config/repos.yaml`.
-- Chỉ xử lý repository có `enabled: true`.
-- Clone lần đầu bằng `git clone --mirror`.
-- Cập nhật mirror đã tồn tại bằng fetch theo mirror refspec `+refs/*:refs/*`.
-- Không clone lại repository đã tồn tại hợp lệ.
-- Không tạo working tree; mọi repository đều là bare repository.
-- Không tự động xóa thư mục có dữ liệu không hợp lệ.
-- Xử lý lỗi riêng từng repository và tổng kết kết quả cuối chương trình.
+## 1. Kiến trúc
 
-## 2. Cấu trúc
+### 1.1. Mục tiêu
+
+Tách dữ liệu Git thô khỏi logic tính toán để:
+
+- **Một nguồn sự thật duy nhất**: raw log nguyên bản được giữ lại, mọi thay đổi cách diễn giải
+  nằm ở parser và có thể chạy lại mà không cần clone/fetch lại.
+- **Không phụ thuộc RAM**: repo lớn (Linux, Postgres…) có lịch sử hàng trăm MB log; cả hai bước
+  đều chạy streaming, không nạp toàn bộ log vào bộ nhớ.
+- **An toàn khi lỗi**: raw chỉ được công bố khi Git thành công; Parquet chỉ được công bố khi
+  fragment đóng đủ footer; checkpoint đảm bảo chạy tiếp không nhân đôi dữ liệu.
+- **Tách ngôn ngữ theo thế mạnh**: Python cho thao tác Git/CLI và cấu hình; Rust cho parse byte
+  tốc độ cao và ghi Parquet.
+
+### 1.2. Luồng dữ liệu
 
 ```text
-github_analyst/
-├── config/
-│   └── repos.yaml
-├── data/
-│   ├── .gitignore          # bỏ qua toàn bộ data/
-│   └── repos/              # nơi lưu bare mirror
-│       ├── linux/
-│       ├── firefox/
-│       └── ...
-└── ingestion/
-    ├── clone_repos.py
-    ├── requirements.txt
-    ├── README.md
-    └── .venv/              # không commit
+config/repos.yaml
+        │
+        ▼
+scripts/clone_repos.py  ──────────► data/repos/<name>/            (bare mirror)
+        │
+        ▼
+scripts/extract_commits.py ───────► data/raw/<repo_id>/
+        │                             ├── history.raw            (raw git log nguyên bản)
+        │                             ├── extractor.status.json  (kết quả lần chạy)
+        │                             └── extractor.log          (stderr của Git + sự kiện)
+        ▼
+scripts/parser (Rust crate `churn-parser`) ──► data/parquet/
+        │                                       └── repo=<repo_id>/year=YYYY/week_start=YYYY-MM-DD/
+        │                                             ├── commits/part-NNNNNN.parquet
+        │                                             └── file_changes/part-NNNNNN.parquet
+        └──────────────────────────────────────► data/checkpoints/<repo_id>/checkpoint.json
+                                                 data/quarantine/<repo_id>/<timestamp>/...
 ```
 
-## 3. Yêu cầu
+Ba bước độc lập: mỗi bước chỉ đọc output của bước trước và có thể chạy lại riêng.
 
-- Python 3.10 trở lên.
-- Git có trong `PATH`.
-- Kết nối tới GitHub.
-- Dung lượng trống đủ lớn: 10 repository hiện tại ước tính **~40 GB** (đã pack). Riêng `ClickHouse` ~14.9 GB, `linux` ~6.2 GB, `firefox` ~5.4 GB, `llvm-project` ~4.3 GB.
+### 1.3. Ranh giới trách nhiệm
 
-> Lưu ý: thư mục `data/` đã được ignore trong Git, nên mirror không bị commit lên repository của dự án.
+| Thành phần | Ngôn ngữ | Trách nhiệm | Không làm |
+|---|---|---|---|
+| `scripts/clone_repos.py` | Python | Clone/fetch bare mirror theo config | Không đọc hay sửa nội dung lịch sử |
+| `scripts/extract_commits.py` + `extractor.py` | Python | Validate repo, chạy `git log`, ghi raw + status | Không parse, không lọc nhiễu, không đổi format |
+| `scripts/parser` | Rust | Parse raw, chuẩn hóa thời gian, ghi Parquet | Không gọi Git, không tính metric |
+| `config.py` | Python | Đọc config, sinh `repo_id`, tính layout đường dẫn | Không chạy tác vụ |
+| `config/repos.yaml` | YAML | Danh sách repo + cấu hình hai bước | Không chứa dữ liệu lịch sử |
 
-## 4. Cài đặt
+**Vì sao parser nằm trong `scripts/`:** parser là công cụ biên dịch dữ liệu chạy một lần, không
+phải thư viện nghiệp vụ dùng lại. Đặt cạnh các script vận hành khác giúp toàn bộ phạm vi
+"chạy tay" nằm trong một thư mục, tách khỏi `api/`, `processing/`, `storage/` và `frontend/`.
 
-Từ thư mục gốc dự án:
+### 1.4. Hợp đồng dữ liệu giữa các bước
+
+| Sản phẩm | Bên tạo | Bên đọc | Bất biến |
+|---|---|---|---|
+| `data/repos/<name>/` | `clone_repos.py` | extractor | Bare mirror, không working tree |
+| `data/raw/<repo_id>/history.raw` | extractor | parser | Chỉ xuất hiện sau khi Git exit 0; không bao giờ bị append |
+| `extractor.status.json` | extractor | người vận hành | Ghi atomic; mô tả lần chạy gần nhất |
+| `data/parquet/...` | parser | Spark/processing | Fragment bất biến, không append vào file đã đóng |
+| `data/checkpoints/<repo_id>/checkpoint.json` | parser | parser | Ghi atomic; gắn với danh tính raw (size + SHA-256) |
+
+### 1.5. Nguyên tắc thiết kế
+
+- **Streaming**: extractor nối `stdout` của Git thẳng vào file; parser đọc theo buffer và token,
+  chỉ giữ một commit trong bộ nhớ.
+- **Atomic publish**: `.partial` → `flush`/`fsync`/`close` → `rename`. Không có file đích nửa vời.
+- **Idempotent theo checkpoint**: resume bắt đầu tại ranh giới commit đã hoàn tất; fragment lạ
+  hoặc dở dang bị chuyển vào `quarantine`, không xóa và không ghi trùng.
+- **Dữ liệu phụ thuộc thời gian theo UTC**: `%aI` giữ offset gốc trong raw, parser chuẩn hóa sang
+  UTC; `week_start` là thứ Hai (UTC) và `year` lấy theo `week_start`.
+- **Lossless text**: path/author giữ nguyên UTF-8 hợp lệ; chỉ khi byte không phải UTF-8 mới escape
+  `%` → `%25` và byte lỗi → `%XX` để không mất dữ liệu và có thể đảo ngược.
+- **Không suy diễn nghiệp vụ**: `loc_after`, `is_bugfix`, `churn_type` để `NULL`; binary có
+  `added_lines`/`deleted_lines` = `NULL` với quy ước NULL = binary.
+
+---
+
+## 2. Cấu trúc thư mục
+
+```text
+ingestion/
+├── README.md
+├── requirements.txt
+├── config.py                      # Cấu hình extractor + repo_id + layout đường dẫn
+├── extractor.py                   # Thư viện trích xuất raw log
+├── models.py                      # (legacy) dataclass của luồng JSONL cũ
+├── numstat_parser.py              # (legacy) parse numstat text của luồng JSONL cũ
+└── scripts/
+    ├── clone_repos.py             # Clone/fetch mirror
+    ├── extract_commits.py         # CLI chạy extractor
+    └── parser/                    # Rust crate `churn-parser`
+        ├── Cargo.toml
+        ├── src/
+        │   ├── main.rs            # CLI
+        │   ├── runner.rs          # Điều phối parse, flush, checkpoint/resume
+        │   ├── raw_reader.rs      # Đọc token NUL theo buffer + offset tuyệt đối
+        │   ├── grammar.rs         # State machine commit/numstat
+        │   ├── schema.rs          # Schema Arrow cho hai dataset
+        │   ├── writer.rs          # Ghi fragment Parquet atomic
+        │   ├── checkpoint.rs      # Trạng thái resume
+        │   ├── fingerprint.rs     # SHA-256 + canonical path
+        │   ├── paths.rs           # repo_id, week_start, partition
+        │   ├── config.rs          # Đọc section `parser`
+        │   ├── model.rs           # Struct trung gian
+        │   └── error.rs           # Phân loại lỗi + exit code
+        └── tests/                 # Grammar, partition, Parquet, resume, CLI
+```
+
+**Quy ước:** file trực tiếp trong `ingestion/` là thư viện Python dùng lại; mọi thứ trong
+`ingestion/scripts/` là công cụ chạy chủ động, gồm cả crate Rust.
+
+---
+
+## 3. Môi trường
+
+- Python 3.10+, Git trong `PATH`.
+- Rust toolchain (cargo) cho `scripts/parser`.
 
 ```powershell
-python -m venv ingestion/.venv
+python -m venv .\ingestion\.venv
 .\ingestion\.venv\Scripts\python.exe -m pip install -r .\ingestion\requirements.txt
+.\ingestion\.venv\Scripts\python.exe -m pip install pytest   # chỉ để chạy test
 ```
 
-Dependency hiện tại:
+---
 
-```text
-PyYAML==6.0.3
-```
-
-## 5. Cấu hình `config/repos.yaml`
-
-Mỗi repository gồm các trường:
-
-| Trường | Bắt buộc | Mô tả |
-|---|---|---|
-| `name` | Có | Tên duy nhất của repository, dùng trong log/tổng kết |
-| `clone_url` | Có | URL clone Git (HTTPS, SSH hoặc `file:///...`) |
-| `local_path` | Có | Đường dẫn lưu mirror; phải nằm trong `data/repos` |
-| `enabled` | Có | `true` để đồng bộ, `false` để bỏ qua |
-| `description` | Không | Mô tả ngắn |
-
-Quy tắc kiểm tra:
-
-- `repositories` phải là danh sách không rỗng.
-- `name`, `clone_url`, `local_path` phải là chuỗi không rỗng.
-- `enabled` phải là `true`/`false` thật sự (không dùng chuỗi `"yes"`).
-- `name` và `local_path` không được trùng nhau.
-- `local_path` tương đối được tính từ thư mục gốc dự án.
-- Đường dẫn sau khi resolve phải nằm trong `data/repos`.
-
-Ví dụ:
+## 4. Cấu hình `config/repos.yaml`
 
 ```yaml
-repositories:
-  - name: linux
-    clone_url: https://github.com/torvalds/linux.git
-    local_path: data/repos/linux
+repositories:            # dùng chung cho clone_repos và extract_commits
+  - name: sqlite
+    clone_url: https://github.com/sqlite/sqlite.git
+    local_path: data/repos/Sqlite
     enabled: true
-    description: Linux kernel - operating system kernel
+    description: SQLite
+
+extractor:               # Python đọc
+  git_executable: git
+  raw_root: data/raw
+  overwrite_policy: refuse        # refuse | replace
+  repository_path: null           # null => local_path của repo
+  raw_output_path: null           # null => raw_root/<repo_id>/history.raw
+  stderr_log_path: null           # null => raw_root/<repo_id>/extractor.log
+
+parser:                  # Rust parser đọc
+  raw_root: data/raw
+  output_root: data/parquet
+  checkpoint_root: data/checkpoints
+  quarantine_root: data/quarantine
+  read_buffer_bytes: 4194304
+  target_fragment_bytes: 134217728
+  max_rows_per_fragment: 500000
+  max_buffered_bytes: 4294967296     # ưu tiên RAM để giảm số fragment
+  max_buffered_rows: 20000000
+  compression: zstd               # zstd | snappy | uncompressed
+  compression_level: 3
+  schema_version: 1
+  resume_enabled: true
 ```
 
-Danh sách hiện tại:
+- Đường dẫn tương đối resolve từ thư mục gốc dự án.
+- `repo_id = owner_name` suy ra từ `clone_url` (ví dụ `sqlite_sqlite`), fallback từ `name`;
+  dùng thống nhất cho thư mục raw, status, partition `repo=` và cột `repo`.
+- `repository_path`, `raw_output_path`, `stderr_log_path` chỉ dùng khi chọn đúng một repo.
+- `path_repos` ở cấp cao nhất hiện **không được dùng**; nguồn chính là `local_path`.
 
-| Name | GitHub repository | Local path |
-|---|---|---|
-| `linux` | `torvalds/linux` | `data/repos/linux` |
-| `firefox` | `mozilla-firefox/firefox` | `data/repos/firefox` |
-| `llvm-project` | `llvm/llvm-project` | `data/repos/llvm-project` |
-| `tensorflow` | `tensorflow/tensorflow` | `data/repos/tensorflow` |
-| `godot` | `godotengine/godot` | `data/repos/godot` |
-| `kubernetes` | `kubernetes/kubernetes` | `data/repos/kubernetes` |
-| `postgres` | `postgres/postgres` | `data/repos/postgres` |
-| `node` | `nodejs/node` | `data/repos/node` |
-| `vscode` | `microsoft/vscode` | `data/repos/vscode` |
-| `ClickHouse` | `ClickHouse/ClickHouse` | `data/repos/ClickHouse` |
+---
 
-## 6. Cách chạy
-
-Chạy với cấu hình mặc định:
+## 5. Bước 1 — Clone mirror
 
 ```powershell
-.\ingestion\.venv\Scripts\python.exe .\ingestion\clone_repos.py
+.\ingestion\.venv\Scripts\python.exe -m ingestion.scripts.clone_repos [--config PATH]
 ```
 
-Hoặc chỉ định file cấu hình khác:
+- Clone lần đầu `git clone --mirror`; các lần sau `git fetch --prune origin +refs/*:refs/*`.
+- Không tạo working tree, không clone lại mirror hợp lệ, không tự xóa thư mục không hợp lệ.
 
-```powershell
-.\ingestion\.venv\Scripts\python.exe .\ingestion\clone_repos.py --config .\config\repos.yaml
-```
+Exit code: `0` thành công (hoặc không có repo enabled), `1` có repo lỗi, `2` cấu hình sai.
 
-Có thể chạy trực tiếp bằng Python hệ thống nếu đã cài PyYAML:
+---
 
-```powershell
-python ingestion/clone_repos.py
-```
+## 6. Bước 2 — Trích xuất raw log
 
-## 7. Cơ chế hoạt động
+### 6.1. Hành vi
 
-Với mỗi repository `enabled: true`:
+- Chạy Git với `stdout` ghi **trực tiếp** xuống `history.raw.partial`, `stderr` ghi riêng vào
+  `extractor.log`. Không dùng `capture_output`/`communicate`/`PIPE` cho raw.
+- Chỉ `os.replace(.partial → history.raw)` khi Git exit code `0`; nếu lỗi thì giữ `.partial`
+  để điều tra và ghi trạng thái `failed`.
+- Không nối thêm vào `.partial` còn dở; chính sách overwrite do cấu hình quyết định.
+- Ghi `extractor.status.json` (atomic) với `state`, `repo_id`, `raw_path`, `raw_size_bytes`,
+  `git_exit_code`, timestamps, `duration_seconds`, `error_class`, `error_message`.
 
-1. Nếu `local_path` chưa tồn tại hoặc là thư mục rỗng:
-   ```bash
-   git clone --mirror <clone_url> <local_path>
-   ```
-2. Nếu `local_path` đã là bare repository:
-   ```bash
-   git fetch --prune origin +refs/*:refs/*
-   ```
-3. Nếu `local_path` tồn tại, có dữ liệu nhưng không phải bare repository:
-   - báo lỗi;
-   - giữ nguyên dữ liệu;
-   - không tự động xóa.
-4. Nếu clone/fetch lỗi:
-   - ghi nhận lỗi của repository đó;
-   - tiếp tục xử lý các repository còn lại.
-
-Kiểm tra bare repository được thực hiện bằng Git:
-
-```bash
-git --git-dir=<local_path> rev-parse --is-bare-repository
-```
-
-Kết quả phải là `true`. Module không dựa vào việc kiểm tra thư mục `.git`.
-
-## 8. Output mẫu
+Git argv (không shell, byte ổn định):
 
 ```text
-Đồng bộ 2 repository đang bật (1 repository disabled sẽ bỏ qua) vào D:\...\data\repos
-
-[linux] https://github.com/torvalds/linux.git
-  $ git clone --mirror https://github.com/torvalds/linux.git D:\...\data\repos\linux
-Cloning into bare repository 'D:\...\data\repos\linux'...
-  -> cloned: D:\...\data\repos\linux
-
-[firefox] https://github.com/mozilla-firefox/firefox.git
-  $ git fetch --prune origin +refs/*:refs/*
-  -> fetched: D:\...\data\repos\firefox
-
-===== TỔNG KẾT =====
-Enabled: 2 | Disabled (bỏ qua): 1
-Clone thành công: 1
-Fetch thành công: 1
-Thất bại: 0
-  Clone: linux
-  Fetch: firefox
+git -c core.quotepath=false --no-pager -C <repo> log --all --root --no-merges
+    --reverse --author-date-order
+    --format=--COMMIT--%x00%H%x00%P%x00%aI%x00%an%x00%ae%x00%s%x00%b
+    --numstat -z --find-renames=50% --no-ext-diff --no-textconv --no-color
 ```
 
-## 9. Exit code
+### 6.2. Cách chạy
 
-| Exit code | Ý nghĩa |
+```powershell
+.\ingestion\.venv\Scripts\python.exe -m ingestion.scripts.extract_commits --repo sqlite
+.\ingestion\.venv\Scripts\python.exe -m ingestion.scripts.extract_commits --overwrite replace
+```
+
+| Tham số | Mặc định | Mô tả |
+|---|---|---|
+| `--config PATH` | `config/repos.yaml` | File cấu hình |
+| `--repo NAME` | tất cả repo enabled | Lọc theo tên (lặp lại được) |
+| `--git PATH` | từ config | Ghi đè Git executable |
+| `--raw-root PATH` | từ config | Ghi đè thư mục raw |
+| `--overwrite` | từ config | `refuse` hoặc `replace` |
+
+`replace` chuyển raw/log/status cũ vào `data/raw/<repo_id>/quarantine/<timestamp>/` (không xóa)
+rồi chạy lại. Nhiều repo chạy tuần tự; một repo lỗi không chặn repo khác.
+
+Exit code: `0` thành công, `1` có repo thất bại, `2` cấu hình/CLI sai.
+
+### 6.3. Raw format (đã kiểm chứng trên Git 2.46)
+
+```text
+--COMMIT--\0<hash>\0<parents>\0<author_date>\0<author_name>\0<author_email>\0<subject>\0<body>\0
+\n<added>\t<deleted>\t<path>\0            # record thường (LF chỉ đứng trước token đầu tiên)
+<added>\t<deleted>\t\0<old>\0<new>\0      # rename (field path rỗng, tiếp theo old/new)
+-\t-\t<path>\0                            # binary
+```
+
+- Commit không có thay đổi: token kế tiếp sau header là `--COMMIT--`.
+- Token header có thể rỗng (ví dụ author email rỗng).
+- `--COMMIT--` chỉ là marker tại ranh giới record, không phải bên trong path/rename.
+
+---
+
+## 7. Bước 3 — Parse raw thành Parquet
+
+Chi tiết kiến trúc nội bộ, state machine và các bất biến resume: xem
+[`scripts/parser/README.md`](scripts/parser/README.md).
+
+### 7.1. Hành vi
+
+- Đọc raw theo luồng có buffer, parse commit + file change, chuẩn hóa `author_date` sang UTC.
+- `week_start` = thứ Hai của tuần chứa `author_date` (UTC); `year` lấy từ `week_start`.
+- Ghi hai dataset `commits` và `file_changes` partition
+  `repo=<repo_id>/year=YYYY/week_start=YYYY-MM-DD/{commits,file_changes}/part-NNNNNN.parquet`.
+- Row được buffer **theo từng partition** trong RAM và chỉ flush tại ranh giới commit khi vượt
+  ngưỡng (`max_buffered_bytes`/`max_buffered_rows`); không flush khi đổi partition, nên một tuần
+  bị quay lại nhiều lần vẫn gộp vào ít fragment.
+- Fragment ghi độc lập: `.partial` → đóng footer → `sync_all` → rename `.parquet`; không append
+  vào file đã đóng, số part tăng dần kể cả khi partition quay lại.
+- File nhị phân: `added_lines`/`deleted_lines` = `NULL` (quy ước NULL = binary).
+- `loc_after`, `is_bugfix`, `churn_type` chưa được tính ⇒ `NULL`; `schema_version = 1`;
+  `updated_at` = thời điểm flush fragment.
+
+### 7.2. Schema Parquet
+
+| `commits` | `file_changes` |
 |---|---|
-| `0` | Tất cả repository enabled xử lý thành công, hoặc không có repo enabled |
-| `1` | Có ít nhất một repository clone/fetch/kiểm tra thất bại |
-| `2` | Cấu hình không hợp lệ hoặc không đọc được file cấu hình |
+| `repo` (Utf8, non-null) | `repo`, `commit_hash`, `file_path` (non-null) |
+| `commit_hash` (Utf8, non-null) | `author_date` (Timestamp us UTC) |
+| `parent_hashes` (List\<Utf8\>, non-null) | `author_name`, `author_email` |
+| `author_date` (Timestamp us UTC) | `added_lines`, `deleted_lines` (UInt64, nullable) |
+| `author_name`, `author_email` | `loc_after` (UInt64, nullable) |
+| `subject`, `body` (cho phép rỗng) | `is_bugfix` (Boolean, nullable), `churn_type` (Utf8, nullable) |
+| | `schema_version` (UInt16), `updated_at` (Timestamp ms UTC) |
 
-## 10. Kiểm tra sau khi chạy
+Metadata file: `churn.schema_version`, `churn.parser_version`; nén ZSTD theo cấu hình.
 
-Kiểm tra tất cả repository là bare:
+### 7.3. Checkpoint / resume
 
-```powershell
-Get-ChildItem data/repos -Directory | ForEach-Object {
-    $result = git -C $_.FullName rev-parse --is-bare-repository
-    "{0,-14} {1}" -f $_.Name, $result
-}
-```
+`data/checkpoints/<repo_id>/checkpoint.json` (tmp → fsync → rename) chứa:
 
-Kỳ vọng: mọi dòng đều là `true`.
+- `checkpoint_version`, `parser_version`, `schema_version`, `repo`;
+- `raw_path` canonical, `raw_size`, `raw_fingerprint` (SHA-256 hex);
+- `byte_offset` tại ranh giới commit, `commits_completed`, `last_commit_hash`, `finished`;
+- danh sách `fragments[]` đã publish.
 
-Kiểm tra không có working tree:
+Thứ tự flush: publish fragment → ghi checkpoint. Khi resume: checkpoint phải khớp danh tính raw
+và version, nếu không thì dừng với exit `2` và không sửa dữ liệu. Nếu khớp, mọi `.parquet`/`.partial`
+không có trong `fragments` bị chuyển vào `quarantine`, rồi seek tới `byte_offset` và đánh số part
+tiếp theo. Crash giữa hai lần rename ⇒ cả hai fragment bị quarantine và replay, không nhân đôi.
 
-```powershell
-Get-ChildItem data/repos -Directory | ForEach-Object {
-    "{0,-14} .git={1}" -f $_.Name, (Test-Path (Join-Path $_.FullName ".git"))
-}
-```
-
-Kỳ vọng: mọi dòng đều là `.git=False`.
-
-Kiểm tra dung lượng:
+### 7.4. Cách chạy
 
 ```powershell
-$size = (Get-ChildItem data/repos -Recurse -File | Measure-Object Length -Sum).Sum
-"{0:N2} GB" -f ($size / 1GB)
+cargo run --release --manifest-path ingestion\scripts\parser\Cargo.toml -- --config config\repos.yaml
+cargo run --release --manifest-path ingestion\scripts\parser\Cargo.toml -- --raw data\raw\sqlite_sqlite\history.raw --repo-id sqlite_sqlite
 ```
 
-Kiểm tra cập nhật mirror (chạy lại script):
+| Tham số | Mô tả |
+|---|---|
+| `--config PATH` | File cấu hình chung |
+| `--repo NAME` | Chỉ parse repo này (lặp lại được) |
+| `--raw PATH --repo-id ID` | Chế độ một file; `ID` chỉ chứa `[A-Za-z0-9._-]` |
+| `--output-root`, `--checkpoint-root` | Ghi đè đường dẫn |
+| `--resume` / `--no-resume` | Bật/tắt resume |
+| `--compression`, `--compression-level` | Ghi đè nén Parquet |
+
+Exit code: `0` thành công, `1` lỗi parse/IO/Parquet, `2` cấu hình/CLI/checkpoint không khớp.
+
+---
+
+## 8. Legacy: `models.py` / `numstat_parser.py`
+
+Hai file này thuộc luồng JSONL cũ (parse numstat text, `committed_at` theo committer date).
+Pipeline mới dùng raw log + Rust parser nên **không** còn đường code nào gọi chúng.
+Giữ lại để tham chiếu và không được đưa trở lại luồng chính khi chưa có quyết định mới.
+
+---
+
+## 9. Kiểm thử
 
 ```powershell
-.\ingestion\.venv\Scripts\python.exe .\ingestion\clone_repos.py
+.\ingestion\.venv\Scripts\python.exe -m pytest tests -q
+cargo test --manifest-path ingestion\scripts\parser\Cargo.toml
+python -m pytest tests\integration\test_pipeline_spark.py -q   # Python toàn cục có pyspark
 ```
 
-Kỳ vọng: các repository đã tồn tại được báo `fetched`, không bị clone lại.
+- `tests/support.py` tạo fixture Git xác định (root, multiline, Unicode author, rename, binary,
+  empty commit, path có space).
+- Test extractor kiểm tra byte-equality giữa file raw và `git` chạy trực tiếp, chính sách
+  overwrite, status JSON và trường hợp Git lỗi.
+- Test parser (Rust) kiểm tra grammar byte, partition tuần giao năm, null của cột chưa tính,
+  metadata Parquet, checkpoint/resume và quarantine.
+- Test integration chạy đủ extractor → parser → Spark, xác nhận partition và số liệu khớp Git.
 
-Kiểm tra repository disabled: đặt `enabled: false`, chạy script và xác nhận repository đó không được tạo/cập nhật.
+---
 
-## 11. Xử lý lỗi thường gặp
+## 10. Phạm vi không thuộc module
 
-### `đã tồn tại nhưng không phải bare Git repository`
-
-Thư mục đích có dữ liệu nhưng không phải bare repository. Module cố ý không xóa. Cần kiểm tra thủ công:
-
-```powershell
-Get-ChildItem data/repos/<name> -Force
-```
-
-Sau khi chắc chắn dữ liệu không cần thiết, có thể tự xóa thư mục đó rồi chạy lại script.
-
-### `git clone ... thất bại (exit code 128)`
-
-Thường do URL sai, repository không tồn tại, mất mạng hoặc thiếu quyền truy cập. Kiểm tra nhanh:
-
-```powershell
-git ls-remote <clone_url> HEAD
-```
-
-### `No space left on device`
-
-Không đủ dung lượng. 10 mirror hiện tại cần khoảng 40 GB. Có thể:
-- giải phóng dung lượng;
-- hoặc chuyển `data/repos` sang ổ đĩa còn trống và giữ đường dẫn bằng junction/symlink.
-
-### Console Windows lỗi Unicode
-
-Script đã tự cấu hình stdout/stderr sang UTF-8. Nếu terminal vẫn hiển thị sai tiếng Việt, chạy:
-
-```powershell
-chcp 65001
-```
-
-## 12. Phạm vi không thuộc module
-
-- Parse commit hoặc lịch sử thay đổi file.
-- PyDriller.
-- Gửi dữ liệu vào Kafka.
-- Tính Code Churn hoặc Entropy.
-- Ghi/đọc ClickHouse.
-- Spark hoặc các job xử lý.
-
-Các phần trên thuộc các module tiếp theo trong pipeline.
+- Kafka, Spark job, ClickHouse.
+- Tính metric nghiệp vụ (`loc_after`, `is_bugfix`, entropy, risk score).
+- API và giao diện.

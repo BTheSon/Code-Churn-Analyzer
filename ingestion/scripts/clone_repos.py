@@ -18,7 +18,7 @@ from typing import Any
 
 import yaml
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "repos.yaml"
 DATA_ROOT = PROJECT_ROOT / "data" / "repos"
 MIRROR_REFSPEC = "+refs/*:refs/*"
