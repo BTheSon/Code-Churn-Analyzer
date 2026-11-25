@@ -1,0 +1,84 @@
+# Quy tắc làm sạch dữ liệu sau tầng churn-parser (FR-04, FR-06)
+# Mọi đường dẫn và tên tệp được so khớp không phân biệt hoa/thường.
+
+date_bounds:
+    # Lý do: Loại bỏ author_date rác như 1970-01-01 (epoch 0 / đồng hồ chưa cài)
+    # và các mốc tương lai (2030, 2037). Đặt 1990-01-01 để giữ lịch sử hợp lệ
+    # chuyển từ CVS/SVN của Postgres (1996), Firefox (1998), SQLite/LLVM (2000).
+    min_date: "1990-01-01T00:00:00Z"
+    drop_future_dates: true
+
+ignored_directories:
+    - "node_modules"
+    - "vendor"
+    - "third_party"
+    - "3rdparty"
+    - "dist"
+    - "build"
+    - "target"
+    - "out"
+    - ".next"
+    - "coverage"
+    - "__pycache__"
+    - ".venv"
+
+ignored_filenames:
+    - "package-lock.json"
+    - "yarn.lock"
+    - "pnpm-lock.yaml"
+    - "cargo.lock"
+    - "poetry.lock"
+    - "pipfile.lock"
+    - "go.sum"
+    - "composer.lock"
+    - "gemfile.lock"
+
+ignored_suffixes:
+    - ".min.js"
+    - ".min.css"
+    - ".bundle.js"
+    - ".map"
+    - ".pb.go"
+    - "_pb2.py"
+
+binary_extensions:
+    - ".png"
+    - ".jpg"
+    - ".jpeg"
+    - ".gif"
+    - ".ico"
+    - ".webp"
+    - ".svg"
+    - ".pdf"
+    - ".zip"
+    - ".tar"
+    - ".gz"
+    - ".7z"
+    - ".exe"
+    - ".dll"
+    - ".so"
+    - ".dylib"
+    - ".a"
+    - ".o"
+    - ".wasm"
+    - ".ttf"
+    - ".otf"
+    - ".woff"
+    - ".woff2"
+    - ".pyc"
+    - ".class"
+    - ".jar"
+
+bot_substrings:
+    - "[bot]"
+    - "dependabot"
+    - "renovate"
+    - "greenkeeper"
+    - "snyk-bot"
+    - "github-actions"
+    - "codecov"
+    - "mergify"
+    - "allcontributors"
+    - "release-please"
+    - "pre-commit-ci"
+    - "buildbot"
