@@ -96,11 +96,11 @@ Mã nguồn được đóng gói tại [processing/cleaning.py](file:///D:/Sourc
 ## 4. Cấu trúc thư mục Parquet đầu ra
 
 Dữ liệu sạch được ghi vào thư mục:
-`data/data đã clean/`
+`data/cleaned/`
 - Chuẩn định dạng: **Apache Parquet**, nén **ZSTD** level mặc định.
 - Cấu trúc thư mục kế thừa partition chuẩn của hệ thống:
   ```text
-  data/data đã clean/
+  data/cleaned/
   ├── commits/
   │   └── repo=<repo_id>/
   │       └── year=YYYY/
@@ -131,7 +131,7 @@ tests/processing/test_cleaning.py::test_clean_dataset_parquet_roundtrip PASSED [
 
 ### 5.2. Chạy thực nghiệm trên repository `sqlite_sqlite`
 - **Tập dữ liệu thô (raw Parquet):** `34.028` commits | `152.950` file changes
-- **Tập dữ liệu sau làm sạch (`data/data đã clean`):**
+- **Tập dữ liệu sau làm sạch (`data/cleaned`):**
   - `commits` sạch: `34.025`
   - `file_changes` sạch: `152.393`
   - `null_lines` và `zero_churn`: **0**
@@ -139,7 +139,7 @@ tests/processing/test_cleaning.py::test_clean_dataset_parquet_roundtrip PASSED [
 ### 5.3. Chạy thực nghiệm trên repository quy mô lớn `godotengine_godot`
 - **Quy mô:** Đọc và làm sạch **669 partition fragments** (lịch sử từ 2013 đến 2026).
 - **Thời gian xử lý:** ~**1 phút 4 giây** trên máy cá nhân 16 GB RAM.
-- **Tập dữ liệu sau làm sạch (`data/data đã clean`):**
+- **Tập dữ liệu sau làm sạch (`data/cleaned`):**
   - `commits` sạch: **123.369**
   - `file_changes` sạch: **1.005.987** (hơn 1 triệu bản ghi)
   - `null_lines`: **0**

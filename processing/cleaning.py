@@ -2,7 +2,7 @@
 
 Chạy batch theo từng repository để tối ưu bộ nhớ trên máy 16 GB RAM,
 xuất kết quả chuẩn Parquet (nén ZSTD, partition theo repo/year/week_start)
-vào thư mục `data/data đã clean`.
+vào thư mục `data/cleaned`.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from pyspark.sql import functions as F
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_RULES_PATH = PROJECT_ROOT / "config" / "cleaning_rules.yaml"
 DEFAULT_INPUT_ROOT = PROJECT_ROOT / "data" / "parquet"
-DEFAULT_OUTPUT_ROOT = PROJECT_ROOT / "data" / "data đã clean"
+DEFAULT_OUTPUT_ROOT = PROJECT_ROOT / "data" / "cleaned"
 
 
 def load_cleaning_rules(config_path: Path | str | None = None) -> dict[str, Any]:
@@ -280,7 +280,7 @@ def clean_repository(
 
 
 def main() -> None:
-    """CLI chạy làm sạch dữ liệu Parquet từ data/parquet -> data/data đã clean."""
+    """CLI chạy làm sạch dữ liệu Parquet từ data/parquet -> data/cleaned."""
     parser = argparse.ArgumentParser(description="Clean parsed Parquet datasets with PySpark")
     parser.add_argument("--input-root", type=Path, default=DEFAULT_INPUT_ROOT)
     parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT)

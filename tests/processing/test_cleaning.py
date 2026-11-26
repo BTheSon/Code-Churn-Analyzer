@@ -157,7 +157,7 @@ def test_clean_dataset_parquet_roundtrip(spark: SparkSession, tmp_path: Path) ->
     df_fc = spark.createDataFrame(fc_rows, schema=FILE_CHANGES_SCHEMA)
     clean_c, clean_fc = clean_dataset(df_c, df_fc, rules, reference_time=ref_time)
 
-    out_dir = tmp_path / "data đã clean"
+    out_dir = tmp_path / "cleaned"
     clean_c.write.mode("overwrite").partitionBy("repo", "year", "week_start").parquet(str(out_dir / "commits"))
     clean_fc.write.mode("overwrite").partitionBy("repo", "year", "week_start").parquet(str(out_dir / "file_changes"))
 
