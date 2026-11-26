@@ -65,7 +65,8 @@ fn resume_after_partial_run_does_not_duplicate() {
 
     let output = temp.path().join("parquet");
     assert_eq!(count_rows(&output, "commits"), 6);
-    assert_eq!(count_rows(&output, "file_changes"), 5);
+    // `--no-renames`: rename thành 2 file change (xóa src/a.py + thêm src/b.py).
+    assert_eq!(count_rows(&output, "file_changes"), 6);
 
     let finished = Checkpoint::load(&checkpoint_path(temp.path())).unwrap();
     assert!(finished.finished);
@@ -105,9 +106,10 @@ fn resume_quarantines_untracked_partial_and_fragments() {
     first_options.stop_after_commits = Some(2);
     runner::run(first_options).unwrap();
 
+    // Log mới nhất trước: 2 commit đầu thuộc tuần 2021-01-04.
     let dir = temp
         .path()
-        .join("parquet/repo=fixture_repo/year=2020/week_start=2020-12-28/commits");
+        .join("parquet/repo=fixture_repo/year=2021/week_start=2021-01-04/commits");
     let stray_partial = dir.join("part-099999.parquet.partial");
     let stray_fragment = dir.join("part-000099.parquet");
     std::fs::write(&stray_partial, b"partial").unwrap();

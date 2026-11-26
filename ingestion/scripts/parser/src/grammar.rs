@@ -1,15 +1,19 @@
 //! State machine parse raw log.
 //!
-//! Framing (đã kiểm chứng trên Git 2.46):
+//! Framing (đã kiểm chứng trên Git 2.46) do
+//! `ingestion/extractor.py::build_git_command` sinh ra với `--diff-merges=first-parent`,
+//! `--no-renames` và thứ tự log mặc định (mới nhất trước):
 //!
 //! ```text
 //! --COMMIT--\0<hash>\0<parents>\0<aI>\0<an>\0<ae>\0<subject>\0<body>\0
 //! \n<added>\t<deleted>\t<path>\0
-//! <added>\t<deleted>\t\0<old>\0<new>\0
+//! <added>\t<deleted>\t\0<old>\0<new>\0   (legacy: raw cũ có --find-renames)
 //! -\t-\t<path>\0
 //! ```
 //!
-//! `--COMMIT--` chỉ được nhận diện tại ranh giới record.
+//! Merge commit có nhiều parent và numstat so với cha đầu tiên. Với `--no-renames`,
+//! rename xuất hiện thành hai record xóa + thêm; nhánh rename giữ lại để vẫn đọc được
+//! raw cũ. `--COMMIT--` chỉ được nhận diện tại ranh giới record.
 
 use std::io::Read;
 use std::path::Path;

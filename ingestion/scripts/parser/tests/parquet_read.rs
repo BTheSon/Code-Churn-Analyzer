@@ -159,9 +159,10 @@ fn file_changes_null_semantics_and_uncomputed_columns() {
         }
     }
 
-    assert_eq!(total, 5);
+    // `--no-renames`: rename thành 2 file change (xóa src/a.py + thêm src/b.py).
+    assert_eq!(total, 6);
     assert_eq!(binary_rows, 1);
-    assert_eq!(normal_rows, 4);
+    assert_eq!(normal_rows, 5);
 }
 
 #[test]

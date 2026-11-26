@@ -18,7 +18,9 @@ pub struct FileChangeRecord {
     /// `None` = file nhị phân (numstat `-`/`-`).
     pub added_lines: Option<u64>,
     pub deleted_lines: Option<u64>,
-    /// Chỉ đường dẫn đích; rename không giữ `old_file_path`.
+    /// Đường dẫn file của record. Extractor hiện dùng `--no-renames` nên rename
+    /// xuất hiện thành hai record (xóa path cũ, thêm path mới); raw cũ có rename
+    /// vẫn được lưu path đích, không có `old_file_path`.
     pub file_path: String,
 }
 

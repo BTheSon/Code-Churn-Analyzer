@@ -93,26 +93,26 @@ def _append_log(log_path: Path, message: str) -> None:
         # Logging không được làm hỏng quá trình trích xuất.
         pass
 
-
 def build_git_command(repository_path: Path, git_executable: str) -> list[str]:
     """Tạo argv Git cố định byte cho raw log (không dùng shell)."""
     return [
         git_executable,
-        "-c",
-        "core.quotepath=false",
+        "-c", "core.quotepath=false",
+        "-c", "log.showSignature=false",   # chặn output GPG chen vào log
+        "-c", "i18n.logOutputEncoding=UTF-8",
         "--no-pager",
-        "-C",
-        str(repository_path),
+        "-C", str(repository_path),
         "log",
         "--all",
         "--root",
-        "--no-merges",
-        "--reverse",
-        "--author-date-order",
+        "--diff-merges=first-parent",      # merge có numstat so với cha đầu (git >= 2.31)
+        "--no-renames",                    # rename = xóa + thêm, không cần old_path
+        "--no-mailmap",                    # giữ tên/email gốc, không bị .mailmap đổi
+        "--no-show-signature",
+        "--encoding=UTF-8",
         f"--format={COMMIT_FORMAT}",
         "--numstat",
         "-z",
-        "--find-renames=50%",
         "--no-ext-diff",
         "--no-textconv",
         "--no-color",

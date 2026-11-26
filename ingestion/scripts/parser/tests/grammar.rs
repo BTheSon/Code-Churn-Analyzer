@@ -38,7 +38,24 @@ fn parses_real_git_fixture() {
         assert_eq!(pair[0].end_offset, pair[1].start_offset);
     }
 
-    let root = &commits[0];
+    // Extractor mới không dùng `--reverse`: log đi theo thứ tự mặc định (mới nhất trước).
+    let subjects: Vec<&str> = commits
+        .iter()
+        .map(|commit| commit.record.subject.as_str())
+        .collect();
+    assert_eq!(
+        subjects,
+        [
+            "space path",
+            "empty commit",
+            "add binary",
+            "rename a to b",
+            "add a",
+            "root commit",
+        ]
+    );
+
+    let root = &commits[5];
     assert!(root.record.parent_hashes.is_empty());
     assert_eq!(root.record.subject, "root commit");
     assert_eq!(root.record.author_name, common::AUTHOR_NAME);
@@ -49,28 +66,65 @@ fn parses_real_git_fixture() {
     assert_eq!(root.changes[0].added_lines, Some(1));
     assert_eq!(root.changes[0].deleted_lines, Some(0));
 
-    let multiline = &commits[1];
+    let multiline = &commits[4];
     assert_eq!(multiline.record.subject, "add a");
     assert!(multiline.record.body.contains("multi-line body"));
     assert!(multiline.record.body.contains("second line"));
 
-    let rename = &commits[2];
+    // `--no-renames`: rename được biểu diễn thành một lần xóa và một lần thêm.
+    let rename = &commits[3];
     assert_eq!(rename.record.author_date.to_rfc3339(), "2021-01-01T10:00:00+00:00");
-    assert_eq!(rename.changes.len(), 1);
-    assert_eq!(rename.changes[0].file_path, "src/b.py");
-    assert_eq!(rename.changes[0].added_lines, Some(0));
-    assert_eq!(rename.changes[0].deleted_lines, Some(0));
+    assert_eq!(rename.changes.len(), 2);
+    let mut paths: Vec<&str> = rename
+        .changes
+        .iter()
+        .map(|change| change.file_path.as_str())
+        .collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["src/a.py", "src/b.py"]);
+    assert_eq!(
+        rename
+            .changes
+            .iter()
+            .map(|change| (change.added_lines, change.deleted_lines))
+            .fold((0, 0), |acc, counts| (
+                acc.0 + counts.0.unwrap_or(0),
+                acc.1 + counts.1.unwrap_or(0)
+            )),
+        (1, 1)
+    );
 
-    let binary = &commits[3];
+    let binary = &commits[2];
     assert_eq!(binary.changes.len(), 1);
     assert_eq!(binary.changes[0].file_path, "img/logo.png");
     assert_eq!(binary.changes[0].added_lines, None);
     assert_eq!(binary.changes[0].deleted_lines, None);
 
-    assert!(commits[4].changes.is_empty());
-    assert_eq!(commits[4].record.subject, "empty commit");
+    assert!(commits[1].changes.is_empty());
+    assert_eq!(commits[1].record.subject, "empty commit");
 
-    assert_eq!(commits[5].changes[0].file_path, "docs/my file.txt");
+    assert_eq!(commits[0].changes[0].file_path, "docs/my file.txt");
+}
+
+#[test]
+fn parses_merge_commit_with_first_parent_diff() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    common::build_merge_repo(&repo);
+    let raw = common::extract_raw(&repo, &temp.path().join("raw/fixture_repo/history.raw"));
+
+    let commits = parse_file(&raw);
+    let merge = commits
+        .iter()
+        .find(|commit| commit.record.subject == "merge feature")
+        .expect("phải có merge commit trong raw");
+
+    assert_eq!(merge.record.parent_hashes.len(), 2);
+    // `--diff-merges=first-parent`: merge chỉ chứa thay đổi so với cha đầu.
+    assert_eq!(merge.changes.len(), 1);
+    assert_eq!(merge.changes[0].file_path, "feature.txt");
+    assert_eq!(merge.changes[0].added_lines, Some(1));
+    assert_eq!(merge.changes[0].deleted_lines, Some(0));
 }
 
 #[test]

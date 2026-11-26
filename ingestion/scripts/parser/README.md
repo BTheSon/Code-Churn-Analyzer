@@ -64,12 +64,14 @@ checkpoint là rác, chuyển vào quarantine rồi parse lại — không bao g
 
 ## 3. Định dạng raw và state machine
 
-Raw do Git sinh ra với `--format` chứa NUL và `--numstat -z`:
+Raw do Git sinh ra với `--format` chứa NUL và `--numstat -z`. Extractor hiện dùng
+`--diff-merges=first-parent --no-renames`, log theo thứ tự mặc định (mới nhất trước),
+nên dữ liệu thực tế có thêm merge commit và rename được tách thành xóa + thêm:
 
 ```text
 --COMMIT--\0<hash>\0<parents>\0<aI>\0<an>\0<ae>\0<subject>\0<body>\0
 \n<added>\t<deleted>\t<path>\0            # record thường
-<added>\t<deleted>\t\0<old>\0<new>\0      # rename
+<added>\t<deleted>\t\0<old>\0<new>\0      # legacy rename (raw cũ --find-renames)
 -\t-\t<path>\0                            # binary
 ```
 
@@ -80,8 +82,11 @@ Các điểm dễ sai đã được xử lý tường minh:
   `--COMMIT--` thì vẫn là dữ liệu hợp lệ.
 - **LF tuỳ chọn ở đầu token numstat đầu tiên.** Git 2.46 đặt một `\n` trước token đầu của commit;
   parser bỏ đúng một LF, không bỏ LF trong path.
-- **Rename** có field path rỗng rồi tới token `old` và `new`; parser chỉ lưu path đích
-  (schema tối thiểu, không có `old_file_path`).
+- **Rename** (chỉ còn trong raw cũ dùng `--find-renames`) có field path rỗng rồi tới token
+  `old` và `new`; parser chỉ lưu path đích (schema tối thiểu, không có `old_file_path`).
+  Với `--no-renames` hiện hành, rename là hai record thường: xóa path cũ, thêm path mới.
+- **Merge** (`--diff-merges=first-parent`) có nhiều parent trong `%P` và numstat so với
+  cha đầu tiên; parser không phân biệt merge với commit thường.
 - **Binary** là `-\t-\t<path>` ⇒ `added_lines`/`deleted_lines` = `NULL` (quy ước NULL = binary).
   Trộn `-` với số là lỗi format.
 - **Commit rỗng** không có token change; token kế tiếp là marker hoặc EOF.
@@ -164,7 +169,7 @@ Partition:
 
 - Row được gom vào buffer **theo từng partition** (`BTreeMap<Partition, PartitionBuffer>`), không
   flush khi đổi partition. Điều này tránh fragment explosion khi thứ tự commit nhảy qua lại giữa
-  các tuần (đặc biệt với `--author-date-order`).
+  các tuần (log mặc định xếp theo commit date nhưng partition dùng author date, nên vẫn bounce).
 - Flush chỉ xảy ra tại ranh giới commit, khi:
   - buffer của **một partition** đạt `max_rows_per_fragment` hoặc `target_fragment_bytes`;
   - hoặc tổng buffer đạt `max_buffered_bytes`/`max_buffered_rows` → flush các partition lớn nhất
@@ -175,8 +180,7 @@ Partition:
   hai fragment.
 - File ghi vào `part-NNNNNN.parquet.partial`, đóng footer, `sync_all`, rồi rename thành
   `part-NNNNNN.parquet`. Số part được tính bằng cách quét file `part-*.parquet` hiện có và +1,
-  nên partition có thể quay lại (do `--author-date-order` không monotonic tuyệt đối) mà không
-  ghi đè.
+  nên partition có thể quay lại (author date không monotonic theo thứ tự log) mà không ghi đè.
 - Thứ tự partition khi flush là thứ tự `BTreeMap` (repo, year, week_start) để kết quả tái lập được.
 - Ước lượng bytes chỉ để quyết định ngưỡng; kích thước thật lấy từ metadata sau khi ghi.
 
@@ -316,14 +320,15 @@ cargo test --manifest-path ingestion\scripts\parser\Cargo.toml
 | File | Nội dung |
 |---|---|
 | `src/*` unit tests | `config` (default/validate), `paths` (repo_id, tuần, partition, escape), `checkpoint` (atomic roundtrip) |
-| `tests/grammar.rs` | Fixture Git thật (root, multiline, rename, binary, empty commit, path space), LF gate, marker-like path, +07:00 → UTC, path Unicode và không UTF-8, token cụt, numstat hỏng |
+| `tests/grammar.rs` | Fixture Git thật (root, multiline, rename thành xóa+thêm, merge first-parent, binary, empty commit, path space), LF gate, marker-like path, +07:00 → UTC, path Unicode và không UTF-8, token cụt, numstat hỏng |
 | `tests/partitions.rs` | Tuần giao năm, thư mục partition, partition quay lại và đánh số part, partition bounce gộp đúng 1 fragment/tuần |
 | `tests/buffering.rs` | Ép flush nhiều đợt: không tách commit, không trùng hash, resume với nhiều partition buffer |
 | `tests/parquet_read.rs` | Đọc lại Parquet: schema/nullability, metadata, ZSTD, null semantics, timestamp UTC, số row |
 | `tests/resume.rs` | Dừng giữa chừng rồi chạy tiếp không trùng, raw bị sửa ⇒ exit 2, quarantine file lạ, thiếu checkpoint khi đã có output, tắt resume |
 | `tests/cli.rs` | Exit code và output của chế độ một file / nhiều repo, `--repo` lạ, `--repo-id` không hợp lệ |
 
-Fixture trong `tests/common/mod.rs` tạo repo Git thật rồi chạy đúng argv của extractor, nên grammar
+Fixture trong `tests/common/mod.rs` tạo repo Git thật rồi chạy đúng argv hiện hành của extractor
+(gồm `--diff-merges=first-parent`, `--no-renames`, `--no-mailmap`, `--encoding=UTF-8`), nên grammar
 được kiểm chứng trên byte do Git sinh ra, không chỉ trên dữ liệu dựng tay.
 
 ---

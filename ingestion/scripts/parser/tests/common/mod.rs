@@ -133,7 +133,7 @@ pub fn build_history_repo(path: &Path) {
 }
 
 /// Sáu commit xen kẽ hai tuần (topology tuyến tính, author date không đơn điệu)
-/// để mô phỏng partition bounce của `--author-date-order --reverse`.
+/// để mô phỏng partition bounce khi log chạy theo thứ tự mặc định (mới nhất trước).
 pub fn build_bounce_repo(path: &Path) {
     init_repo(path);
     let dates = [
@@ -157,24 +157,87 @@ pub fn build_bounce_repo(path: &Path) {
     }
 }
 
+/// Repo có một merge commit thật để kiểm chứng `--diff-merges=first-parent`.
+pub fn build_merge_repo(path: &Path) {
+    init_repo(path);
+    write_file(path, "base.txt", b"base\n");
+    commit(
+        path,
+        "base",
+        "2021-02-01T10:00:00+00:00",
+        AUTHOR_NAME,
+        AUTHOR_EMAIL,
+        false,
+    );
+
+    git_ok(path, &["checkout", "--quiet", "-b", "feature"], &[]);
+    write_file(path, "feature.txt", b"feature\n");
+    commit(
+        path,
+        "feature",
+        "2021-02-02T10:00:00+00:00",
+        AUTHOR_NAME,
+        AUTHOR_EMAIL,
+        false,
+    );
+
+    git_ok(path, &["checkout", "--quiet", "main"], &[]);
+    write_file(path, "main.txt", b"main\n");
+    commit(
+        path,
+        "main",
+        "2021-02-03T10:00:00+00:00",
+        AUTHOR_NAME,
+        AUTHOR_EMAIL,
+        false,
+    );
+
+    let envs = [
+        ("GIT_AUTHOR_DATE", "2021-02-04T10:00:00+00:00"),
+        ("GIT_COMMITTER_DATE", "2021-02-04T10:00:00+00:00"),
+        ("GIT_AUTHOR_NAME", AUTHOR_NAME),
+        ("GIT_AUTHOR_EMAIL", AUTHOR_EMAIL),
+        ("GIT_COMMITTER_NAME", AUTHOR_NAME),
+        ("GIT_COMMITTER_EMAIL", AUTHOR_EMAIL),
+    ];
+    git_ok(
+        path,
+        &[
+            "merge",
+            "--quiet",
+            "--no-ff",
+            "-m",
+            "merge feature",
+            "feature",
+        ],
+        &envs,
+    );
+}
+
+/// Phản chiếu chính xác argv của `ingestion/extractor.py::build_git_command`.
 pub fn extractor_args(repository: &Path) -> Vec<std::ffi::OsString> {
     let format = "--format=--COMMIT--%x00%H%x00%P%x00%aI%x00%an%x00%ae%x00%s%x00%b";
     let mut args: Vec<std::ffi::OsString> = vec![
         "-c".into(),
         "core.quotepath=false".into(),
+        "-c".into(),
+        "log.showSignature=false".into(),
+        "-c".into(),
+        "i18n.logOutputEncoding=UTF-8".into(),
         "--no-pager".into(),
         "-C".into(),
         repository.as_os_str().to_owned(),
         "log".into(),
         "--all".into(),
         "--root".into(),
-        "--no-merges".into(),
-        "--reverse".into(),
-        "--author-date-order".into(),
+        "--diff-merges=first-parent".into(),
+        "--no-renames".into(),
+        "--no-mailmap".into(),
+        "--no-show-signature".into(),
+        "--encoding=UTF-8".into(),
         format.into(),
         "--numstat".into(),
         "-z".into(),
-        "--find-renames=50%".into(),
         "--no-ext-diff".into(),
         "--no-textconv".into(),
         "--no-color".into(),
