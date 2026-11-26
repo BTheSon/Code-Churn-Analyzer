@@ -2,6 +2,7 @@
 
 - **Ngày thực hiện:** 25/11/2026
 - **Module:** `processing`
+- **Môi trường:** Virtualenv cục bộ `processing/.venv`
 - **Tác vụ:** Làm sạch dữ liệu mã nguồn bằng PySpark DataFrame API (`FR-04`, `FR-06`, `Veracity`)
 - **Tác giả:** Bùi Thế Sơn
 
@@ -64,24 +65,31 @@ Toàn bộ quy tắc làm sạch được tách thành file cấu hình [config/
 
 ## 3. Hiện thực PySpark & Tối ưu hóa hiệu năng
 
-Mã nguồn được đóng gói tại [processing/cleaning.py](file:///D:/Source_Code/Project/do_an/github_analyst/processing/cleaning.py).
+Mã nguồn được đóng gói tại [processing/cleaning.py](file:///D:/Source_Code/Project/do_an/github_analyst/processing/cleaning.py), chạy với virtualenv cục bộ [processing/.venv](file:///D:/Source_Code/Project/do_an/github_analyst/processing/.venv).
 
 ### 3.1. Phạm vi hàm xử lý học thuật Big Data
 - Sử dụng hoàn toàn **PySpark DataFrame API** và Catalyst Optimizer:
   - Phép lọc: `filter()`, toán tử bitwise `&`, `|`, `~`.
   - Chuỗi và mảng: `F.regexp_replace`, `F.trim`, `F.lower`, `F.split`, `F.arrays_overlap`, `F.element_at`, `F.size`.
-  - Thời gian: `F.to_timestamp`, `F.current_timestamp`.
+  - Thời gian: `F.to_timestamp`, `F.current_timestamp`, `F.date_trunc`, `F.date_format`, `F.year`.
   - Khử trùng lặp và quan hệ: `dropDuplicates()`, `join(how="left_semi")`.
 - **Tuyệt đối không dùng Python UDF**: Giữ toàn bộ luồng thực thi bên trong JVM/Tungsten engine, tránh chi phí tuần tự hóa (serialization overhead) giữa Python worker và Java runtime.
 
-### 3.2. Tối ưu hóa cho cấu hình phần cứng (RAM 16 GB, Intel 11th, RTX 3050)
-- **Cấu hình SparkSession:**
+### 3.2. Tối ưu hóa cho cấu hình phần cứng & Khắc phục lỗi môi trường Windows
+- **Cô lập môi trường Python (`processing/.venv`):**
+  - Khởi tạo virtualenv cục bộ từ [processing/requirements.txt](file:///D:/Source_Code/Project/do_an/github_analyst/processing/requirements.txt) (`pyspark`, `pyyaml`, `pytest`).
+  - Thiết lập trực tiếp `os.environ["PYSPARK_PYTHON"] = sys.executable` và `os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable` ngay ở dòng đầu file code để xử lý triệt để đường dẫn Python có khoảng trắng (`D:\Program Files\...`).
+- **Xử lý lỗi Hadoop Windows và Parquet Schema:**
+  - Thay vì dùng glob chuỗi với dấu backslash `\` (bị Hadoop FileSystem coi là ký tự escape dẫn đến `FileNotFoundException`), sử dụng `pathlib.Path.glob()` và chuyển thành danh sách file POSIX `/` an toàn.
+  - Đọc trực tiếp danh sách file mà không dùng `basePath`, giải quyết triệt để cảnh báo xung đột `[COLUMN_ALREADY_EXISTS] The column repo already exists`.
+- **Cấu hình SparkSession tối ưu (RAM 16 GB, RTX 3050):**
   - `spark.driver.memory = 4g`: Phân bổ an toàn, chừa 12 GB RAM cho hệ điều hành và các tiến trình nền.
-  - `spark.sql.shuffle.partitions = 8`: Phù hợp với số lõi CPU máy cá nhân, tránh tạo 200 partition shuffle mặc định gây lãng phí tài nguyên và tràn I/O đĩa.
-  - `spark.sql.adaptive.enabled = true` (AQE): Tự động tối ưu hóa kích thước partition tại thời điểm runtime.
-  - `spark.hadoop.mapreduce.fileoutputcommitter.algorithm.version = 2`: Tối ưu hóa tốc độ commit file Parquet trên Windows local filesystem.
-- **Xử lý batch theo từng repository:** Thay vì đọc toàn bộ 10 repository vào bộ nhớ một lúc, chương trình duyệt tuần tự từng repository một để giải phóng bộ nhớ sau mỗi lần ghi.
-- **Phân vùng trước khi ghi:** Sử dụng `.repartition(8, "repo", "year", "week_start")` trước khi gọi `.write.partitionBy(...)`. Điều này gom các dòng cùng partition vào chung executor thread, giải quyết triệt để vấn đề "too many small files" và ngăn chặn tràn bộ nhớ khi ghi Parquet.
+  - `spark.sql.shuffle.partitions = 8`: Phù hợp với số lõi CPU máy cá nhân, tránh tạo 200 partition shuffle mặc định.
+  - `spark.sql.adaptive.enabled = true` (AQE): Tự động tối ưu hóa kích thước partition tại runtime.
+  - `spark.hadoop.mapreduce.fileoutputcommitter.algorithm.version = 2`: Tối ưu hóa tốc độ ghi Parquet trên Windows.
+- **Xử lý batch theo từng repository và gom partition:**
+  - Không đọc gộp các repo cùng lúc.
+  - Sử dụng `.repartition(8, "repo", "year", "week_start")` trước khi ghi để gom dữ liệu cùng tuần vào chung executor thread, giải quyết triệt để lỗi "too many small files" và ngăn tràn bộ nhớ khi ghi Parquet.
 
 ---
 
@@ -110,44 +118,62 @@ Dữ liệu sạch được ghi vào thư mục:
 ## 5. Kết quả kiểm thử và Thực nghiệm
 
 ### 5.1. Kiểm thử tự động (`Unit Tests`)
-File kiểm thử [tests/processing/test_cleaning.py](file:///D:/Source_Code/Project/do_an/github_analyst/tests/processing/test_cleaning.py) bao phủ toàn bộ các ca kiểm thử:
-- `test_clean_dataset_filters_noise_and_normalizes`: Kiểm tra lọc binary (`NULL` lines và extension), zero-churn, vendor/lockfile, tài khoản bot, outlier thời gian (`1970`, `2037`), chuẩn hóa đường dẫn và email, khử trùng lặp và loại bỏ empty commits.
-- `test_clean_dataset_parquet_roundtrip`: Kiểm tra ghi và đọc lại từ file Parquet thật có partition.
-
-**Kết quả chạy:**
+File kiểm thử [tests/processing/test_cleaning.py](file:///D:/Source_Code/Project/do_an/github_analyst/tests/processing/test_cleaning.py) chạy bằng virtualenv `processing/.venv`:
+```powershell
+.\processing\.venv\Scripts\python.exe -m pytest tests/processing/test_cleaning.py -v
+```
+**Kết quả:**
 ```text
-python -m pytest tests/processing/test_cleaning.py -v
-============================= 2 passed in 32.38s ==============================
+tests/processing/test_cleaning.py::test_clean_dataset_filters_noise_and_normalizes PASSED [ 50%]
+tests/processing/test_cleaning.py::test_clean_dataset_parquet_roundtrip PASSED [100%]
+============================== 2 passed in 22.06s ==============================
 ```
 
 ### 5.2. Chạy thực nghiệm trên repository `sqlite_sqlite`
-- **Tập dữ liệu thô (raw Parquet):**
-  - Số lượng commit: `34.028`
-  - Số lượng file changes: `152.950`
+- **Tập dữ liệu thô (raw Parquet):** `34.028` commits | `152.950` file changes
 - **Tập dữ liệu sau làm sạch (`data/data đã clean`):**
-  - Số lượng commit sạch: `34.025` (đã loại 3 commit rác/empty)
-  - Số lượng file changes sạch: `152.393` (đã loại 557 bản ghi nhiễu gồm binary, zero-churn, lockfile)
-- **Kiểm tra tính toàn vẹn:**
-  - `null_lines` (`added_lines` hoặc `deleted_lines` là NULL): **0**
-  - `zero_churn` (`0 dòng thêm và 0 dòng xóa`): **0**
-  - Mốc `author_date` nhỏ nhất: `2000-05-29 21:15:59`
-  - Mốc `author_date` lớn nhất: `2026-11-21 22:00:14`
-  - Thời gian xử lý: ~1 phút 40 giây trên máy tính cá nhân.
+  - `commits` sạch: `34.025`
+  - `file_changes` sạch: `152.393`
+  - `null_lines` và `zero_churn`: **0**
+
+### 5.3. Chạy thực nghiệm trên repository quy mô lớn `godotengine_godot`
+- **Quy mô:** Đọc và làm sạch **669 partition fragments** (lịch sử từ 2013 đến 2026).
+- **Thời gian xử lý:** ~**1 phút 4 giây** trên máy cá nhân 16 GB RAM.
+- **Tập dữ liệu sau làm sạch (`data/data đã clean`):**
+  - `commits` sạch: **123.369**
+  - `file_changes` sạch: **1.005.987** (hơn 1 triệu bản ghi)
+  - `null_lines`: **0**
+  - `zero_churn`: **0**
+  - Mốc `author_date`: từ `2013-04-10 13:06:40` đến `2026-11-21 21:51:10` (hoàn toàn sạch sẽ, không có outlier).
 
 ---
 
 ## 6. Hướng dẫn vận hành
 
-1. **Chạy làm sạch cho toàn bộ 10 repository:**
-   ```powershell
-   python -m processing.cleaning
-   ```
-2. **Chạy làm sạch cho một hoặc nhiều repository cụ thể:**
-   ```powershell
-   python -m processing.cleaning --repo sqlite_sqlite
-   python -m processing.cleaning --repo godotengine_godot --repo nodejs_node
-   ```
-3. **Chạy bộ kiểm thử:**
-   ```powershell
-   python -m pytest tests/processing/test_cleaning.py -v
-   ```
+1. **Kích hoạt virtualenv hoặc chạy trực tiếp qua `processing/.venv`:**
+   - Chạy làm sạch cho toàn bộ 10 repository:
+     ```powershell
+     .\processing\.venv\Scripts\python.exe -m processing.cleaning
+     ```
+   - Chạy làm sạch cho một hoặc nhiều repository cụ thể:
+     ```powershell
+     .\processing\.venv\Scripts\python.exe -m processing.cleaning --repo godotengine_godot
+     .\processing\.venv\Scripts\python.exe -m processing.cleaning --repo sqlite_sqlite
+     ```
+   - Chạy bộ kiểm thử tự động:
+     ```powershell
+     .\processing\.venv\Scripts\python.exe -m pytest tests/processing/test_cleaning.py -v
+     ```
+
+## 7 Thống kê sau clean
+### So sánh trước, sau clean
+
+|                  | commits   | file_changes |
+|------------------|-----------|--------------|
+| trước            | 5,304,938 | 35,235,050   |
+| sau              | 5,079,946 | 29,990,198   |
+| số dòng thay đổi | -224,992  | -5,244,852   |
+
+---
+
+

@@ -16,6 +16,12 @@ from operator import or_
 from pathlib import Path
 from typing import Any
 
+# Thiết lập Python executable cho PySpark worker và driver
+os.environ["PYSPARK_PYTHON"] = sys.executable
+os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable
+os.environ["SPARK_LOCAL_IP"] = "127.0.0.1"
+
+import yaml
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
@@ -23,57 +29,14 @@ from pyspark.sql import functions as F
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_RULES_PATH = PROJECT_ROOT / "config" / "cleaning_rules.yaml"
 DEFAULT_INPUT_ROOT = PROJECT_ROOT / "data" / "parquet"
-DEFAULT_OUTPUT_ROOT = PROJECT_ROOT / "data" / "cleaned"
-
-
-def _parse_simple_yaml(text: str) -> dict[str, Any]:
-    """Parser tối giản cho cấu trúc YAML phẳng/danh sách khi chưa cài PyYAML."""
-    result: dict[str, Any] = {}
-    current_key: str | None = None
-
-    for raw_line in text.splitlines():
-        stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if stripped.startswith("- ") and current_key is not None:
-            item = stripped[2:].strip().strip('"').strip("'")
-            if not isinstance(result[current_key], list):
-                result[current_key] = []
-            result[current_key].append(item)
-            continue
-
-        indent = len(raw_line) - len(raw_line.lstrip(" "))
-        key, _, val = stripped.partition(":")
-        key = key.strip()
-        val = val.strip()
-
-        if indent == 0:
-            current_key = key
-            if not val:
-                result[key] = {}
-            elif val.lower() in {"true", "false"}:
-                result[key] = val.lower() == "true"
-            else:
-                result[key] = val.strip('"').strip("'")
-        elif current_key is not None and isinstance(result.get(current_key), dict):
-            if val.lower() in {"true", "false"}:
-                result[current_key][key] = val.lower() == "true"
-            else:
-                result[current_key][key] = val.strip('"').strip("'")
-
-    return result
+DEFAULT_OUTPUT_ROOT = PROJECT_ROOT / "data" / "data đã clean"
 
 
 def load_cleaning_rules(config_path: Path | str | None = None) -> dict[str, Any]:
     """Đọc tập quy tắc làm sạch từ file YAML."""
     path = Path(config_path) if config_path is not None else DEFAULT_RULES_PATH
-    text = path.read_text(encoding="utf-8")
-    try:
-        import yaml
-
-        return yaml.safe_load(text)
-    except ModuleNotFoundError:
-        return _parse_simple_yaml(text)
+    with path.open("r", encoding="utf-8") as handle:
+        return yaml.safe_load(handle)
 
 
 def create_spark_session(
@@ -82,8 +45,6 @@ def create_spark_session(
     shuffle_partitions: int = 8,
 ) -> SparkSession:
     """Khởi tạo SparkSession tối ưu cho máy cá nhân 16 GB RAM."""
-    os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
-    os.environ.setdefault("PYSPARK_DRIVER_PYTHON", sys.executable)
     spark = (
         SparkSession.builder.appName(app_name)
         .master("local[*]")
@@ -92,6 +53,7 @@ def create_spark_session(
         .config("spark.sql.adaptive.enabled", "true")
         .config("spark.sql.shuffle.partitions", str(shuffle_partitions))
         .config("spark.sql.parquet.compression.codec", "zstd")
+        .config("spark.sql.parquet.enableVectorizedReader", "true")
         .config("spark.sql.sources.partitionOverwriteMode", "dynamic")
         .config("spark.hadoop.mapreduce.fileoutputcommitter.algorithm.version", "2")
         .getOrCreate()
@@ -245,44 +207,54 @@ def clean_dataset(
 
 def _read_repo_dataset(
     spark: SparkSession,
-    input_root: Path,
     repo_dir: Path,
     dataset_name: str,
 ) -> DataFrame | None:
     """Đọc toàn bộ fragment Parquet của một dataset thuộc 1 repo."""
-    pattern = str(repo_dir / "year=*" / "week_start=*" / dataset_name / "*.parquet")
-    has_files = any(repo_dir.glob(f"year=*/week_start=*/{dataset_name}/*.parquet"))
-    if not has_files:
+    files = list(repo_dir.glob(f"year=*/week_start=*/{dataset_name}/*.parquet"))
+    if not files:
         return None
-    return (
-        spark.read.option("basePath", str(input_root))
-        .parquet(pattern)
-    )
+
+    # Sử dụng danh sách file POSIX '/' để tránh lỗi escape '\' trên Hadoop Windows
+    file_paths = [p.as_posix() for p in files]
+
+    # Đọc trực tiếp không dùng basePath để tránh xung đột cột repo đã có trong schema
+    df = spark.read.parquet(*file_paths)
+
+    # Đảm bảo có đủ 2 cột partition theo quy ước tuần ISO
+    if "week_start" not in df.columns:
+        df = df.withColumn(
+            "week_start",
+            F.date_format(F.date_trunc("week", F.col("author_date")), "yyyy-MM-dd"),
+        )
+    if "year" not in df.columns:
+        df = df.withColumn(
+            "year",
+            F.year(F.date_trunc("week", F.col("author_date"))),
+        )
+
+    return df
 
 
 def clean_repository(
     spark: SparkSession,
-    input_root: Path,
     output_root: Path,
     repo_dir: Path,
     rules: dict[str, Any],
-) -> dict[str, int]:
+) -> dict[str, Any]:
     """Đọc, làm sạch và ghi Parquet cho đúng 1 repository để tiết kiệm RAM."""
     repo_name = repo_dir.name
-    df_commits = _read_repo_dataset(spark, input_root, repo_dir, "commits")
-    df_fc = _read_repo_dataset(spark, input_root, repo_dir, "file_changes")
+    print(f"--- Đang bắt đầu xử lý {repo_name} ---")
+
+    df_commits = _read_repo_dataset(spark, repo_dir, "commits")
+    df_fc = _read_repo_dataset(spark, repo_dir, "file_changes")
 
     if df_commits is None or df_fc is None:
+        print(f"[{repo_name}] Bỏ qua vì không có đầy đủ dataset commits và file_changes.")
         return {
             "repo": repo_name,
-            "raw_commits": 0,
-            "clean_commits": 0,
-            "raw_file_changes": 0,
-            "clean_file_changes": 0,
+            "status": "skipped",
         }
-
-    raw_commits_count = df_commits.count()
-    raw_fc_count = df_fc.count()
 
     cleaned_commits, cleaned_fc = clean_dataset(df_commits, df_fc, rules)
 
@@ -300,20 +272,10 @@ def clean_repository(
         .parquet(str(output_root / "commits"))
     )
 
-    # Đếm lại từ dữ liệu đã ghi để không phải giữ cache lớn trong RAM
-    clean_fc_count = spark.read.parquet(
-        str(output_root / "file_changes" / repo_name)
-    ).count()
-    clean_commits_count = spark.read.parquet(
-        str(output_root / "commits" / repo_name)
-    ).count()
-
+    print(f"[{repo_name}] Đã làm sạch và xuất Parquet thành công.")
     return {
         "repo": repo_name,
-        "raw_commits": raw_commits_count,
-        "clean_commits": clean_commits_count,
-        "raw_file_changes": raw_fc_count,
-        "clean_file_changes": clean_fc_count,
+        "status": "success",
     }
 
 
@@ -338,11 +300,7 @@ def main() -> None:
     spark = create_spark_session(driver_memory=args.driver_memory)
     try:
         for repo_dir in repo_dirs:
-            stats = clean_repository(spark, args.input_root, args.output_root, repo_dir, rules)
-            print(
-                f"[{stats['repo']}] commits: {stats['raw_commits']} -> {stats['clean_commits']} | "
-                f"file_changes: {stats['raw_file_changes']} -> {stats['clean_file_changes']}"
-            )
+            clean_repository(spark, args.output_root, repo_dir, rules)
     finally:
         spark.stop()
 
