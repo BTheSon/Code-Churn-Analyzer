@@ -318,10 +318,11 @@ def _write_loc_output(
             )
         shutil.rmtree(target)
 
-    write_parts = min(8, max(1, shuffle_partitions))
+    # Ghi truc tiep theo partition san co cua window (partitionBy file_path):
+    # tranh coalesce(8) don 200M+ dong vao 8 task (rat cham) va tranh
+    # repartition (them mot shuffle lon khong can thiet).
     (
-        loc.coalesce(write_parts)
-        .write.mode("overwrite")
+        loc.write.mode("overwrite")
         .option("compression", "zstd")
         .option("maxRecordsPerFile", 2_000_000)
         .parquet(str(partial))
