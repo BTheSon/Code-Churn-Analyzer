@@ -1,7 +1,5 @@
 """Unit tests cho module làm sạch dữ liệu PySpark (TC-01, FR-04, FR-06)."""
 
-import os
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -19,19 +17,18 @@ from pyspark.sql.types import (
 )
 
 from processing.cleaning import clean_dataset, load_cleaning_rules
+from processing.spark import create_spark_session
 
 
 @pytest.fixture(scope="module")
 def spark() -> SparkSession:
-    os.environ["PYSPARK_PYTHON"] = sys.executable
-    os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable
-    session = (
-        SparkSession.builder.appName("test-cleaning")
-        .master("local[2]")
-        .config("spark.driver.memory", "1g")
-        .config("spark.sql.session.timeZone", "UTC")
-        .config("spark.sql.shuffle.partitions", "2")
-        .getOrCreate()
+    session = create_spark_session(
+        app_name="test-cleaning",
+        driver_memory="1g",
+        shuffle_partitions=2,
+        master="local[2]",
+        local_dir=Path("data/_spark_tmp_test_cleaning"),
+        warehouse_dir=Path("data/_spark_warehouse_test_cleaning"),
     )
     session.sparkContext.setLogLevel("ERROR")
     yield session
@@ -120,6 +117,8 @@ def test_clean_dataset_filters_noise_and_normalizes(spark: SparkSession) -> None
         ("sqlite_sqlite", "c4", "src/future.c", _utc(2037, 4, 25), "Bob", "bob@example.com", 10, 0, None, None, None, 1, now, 2037, "2037-04-20"),
         # c6 - chỉ sửa package-lock.json -> loại -> khiến c6 rỗng
         ("sqlite_sqlite", "c6", "package-lock.json", _utc(2024, 3, 4), "Bob", "bob@example.com", 200, 150, None, None, None, 1, now, 2024, "2024-03-04"),
+        # c5 - file_change hợp lệ của merge commit -> phải bị anti-join loại
+        ("sqlite_sqlite", "c5", "src/merge.c", _utc(2024, 2, 5), "Bob", "bob@example.com", 5, 0, None, None, None, 1, now, 2024, "2024-02-05"),
     ]
 
     df_commits = spark.createDataFrame(commits_rows, schema=COMMITS_SCHEMA)
@@ -139,6 +138,75 @@ def test_clean_dataset_filters_noise_and_normalizes(spark: SparkSession) -> None
     assert len(c_result) == 1
     assert c_result[0]["commit_hash"] == "c1"
     assert c_result[0]["author_email"] == "alice@example.com"
+
+
+LOC_SCHEMA = StructType(
+    [
+        StructField("repo", StringType(), False),
+        StructField("commit_hash", StringType(), False),
+        StructField("file_path", StringType(), False),
+        StructField("loc_after", LongType(), True),
+        StructField("loc_confident", BooleanType(), False),
+    ]
+)
+
+
+def test_clean_dataset_joins_loc_after(spark: SparkSession) -> None:
+    rules = load_cleaning_rules()
+    ref_time = _utc(2026, 11, 25)
+    now = _utc(2026, 11, 25)
+
+    commits_rows = [
+        ("sqlite_sqlite", "c1", ["p0"], _utc(2024, 5, 6), "Dev", "dev@sqlite.org", "feat", "", 2024, "2024-05-06"),
+        ("sqlite_sqlite", "c2", ["c1"], _utc(2024, 5, 7), "Dev", "dev@sqlite.org", "fix", "", 2024, "2024-05-06"),
+    ]
+    fc_rows = [
+        # Raw loc_after luôn NULL; cleaning phải thay bằng giá trị trong data/loc.
+        ("sqlite_sqlite", "c1", "./src//btree.c", _utc(2024, 5, 6), "Dev", "dev@sqlite.org", 15, 3, None, None, None, 1, now, 2024, "2024-05-06"),
+        ("sqlite_sqlite", "c2", "src/btree.c", _utc(2024, 5, 7), "Dev", "dev@sqlite.org", 4, 1, None, None, None, 1, now, 2024, "2024-05-06"),
+    ]
+    loc_rows = [
+        ("sqlite_sqlite", "c1", "src/btree.c", 12, True),
+        ("sqlite_sqlite", "c2", "src/btree.c", 15, True),
+    ]
+
+    df_c = spark.createDataFrame(commits_rows, schema=COMMITS_SCHEMA)
+    df_fc = spark.createDataFrame(fc_rows, schema=FILE_CHANGES_SCHEMA)
+    df_loc = spark.createDataFrame(loc_rows, schema=LOC_SCHEMA)
+
+    clean_c, clean_fc = clean_dataset(
+        df_c,
+        df_fc,
+        rules,
+        reference_time=ref_time,
+        df_loc=df_loc,
+        require_loc=True,
+    )
+
+    rows = {row["commit_hash"]: row for row in clean_fc.collect()}
+    assert set(rows) == {"c1", "c2"}
+    assert rows["c1"]["file_path"] == "src/btree.c"
+    assert rows["c1"]["loc_after"] == 12
+    assert rows["c2"]["loc_after"] == 15
+    assert clean_c.count() == 2
+
+
+def test_clean_dataset_requires_loc_when_missing(spark: SparkSession) -> None:
+    rules = load_cleaning_rules()
+    ref_time = _utc(2026, 11, 25)
+    now = _utc(2026, 11, 25)
+
+    commits_rows = [
+        ("sqlite_sqlite", "c1", ["p0"], _utc(2024, 5, 6), "Dev", "dev@sqlite.org", "feat", "", 2024, "2024-05-06"),
+    ]
+    fc_rows = [
+        ("sqlite_sqlite", "c1", "src/btree.c", _utc(2024, 5, 6), "Dev", "dev@sqlite.org", 15, 3, None, None, None, 1, now, 2024, "2024-05-06"),
+    ]
+    df_c = spark.createDataFrame(commits_rows, schema=COMMITS_SCHEMA)
+    df_fc = spark.createDataFrame(fc_rows, schema=FILE_CHANGES_SCHEMA)
+
+    with pytest.raises(ValueError, match="require_loc"):
+        clean_dataset(df_c, df_fc, rules, reference_time=ref_time, require_loc=True)
 
 
 def test_clean_dataset_parquet_roundtrip(spark: SparkSession, tmp_path: Path) -> None:

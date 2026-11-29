@@ -25,11 +25,18 @@ import yaml
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
+from processing.path_rules import (
+    build_not_ignored_path_condition,
+    normalize_file_path,
+)
+from processing.spark import configure_console_encoding, create_spark_session
+
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_RULES_PATH = PROJECT_ROOT / "config" / "cleaning_rules.yaml"
 DEFAULT_INPUT_ROOT = PROJECT_ROOT / "data" / "parquet"
 DEFAULT_OUTPUT_ROOT = PROJECT_ROOT / "data" / "cleaned"
+DEFAULT_LOC_ROOT = PROJECT_ROOT / "data" / "loc"
 
 
 def load_cleaning_rules(config_path: Path | str | None = None) -> dict[str, Any]:
@@ -37,29 +44,6 @@ def load_cleaning_rules(config_path: Path | str | None = None) -> dict[str, Any]
     path = Path(config_path) if config_path is not None else DEFAULT_RULES_PATH
     with path.open("r", encoding="utf-8") as handle:
         return yaml.safe_load(handle)
-
-
-def create_spark_session(
-    app_name: str = "churn-data-cleaning",
-    driver_memory: str = "4g",
-    shuffle_partitions: int = 8,
-) -> SparkSession:
-    """Khởi tạo SparkSession tối ưu cho máy cá nhân 16 GB RAM."""
-    spark = (
-        SparkSession.builder.appName(app_name)
-        .master("local[*]")
-        .config("spark.driver.memory", driver_memory)
-        .config("spark.sql.session.timeZone", "UTC")
-        .config("spark.sql.adaptive.enabled", "true")
-        .config("spark.sql.shuffle.partitions", str(shuffle_partitions))
-        .config("spark.sql.parquet.compression.codec", "zstd")
-        .config("spark.sql.parquet.enableVectorizedReader", "true")
-        .config("spark.sql.sources.partitionOverwriteMode", "dynamic")
-        .config("spark.hadoop.mapreduce.fileoutputcommitter.algorithm.version", "2")
-        .getOrCreate()
-    )
-    spark.sparkContext.setLogLevel("WARN")
-    return spark
 
 
 def _build_not_bot_condition(bot_substrings: list[str]) -> F.Column:
@@ -99,56 +83,23 @@ def _build_date_condition(
     return cond
 
 
-def _build_not_ignored_path_condition(rules: dict[str, Any]) -> F.Column:
-    """Lọc bỏ tệp nhị phân theo đuôi, thư mục sinh tự động và lockfile."""
-    lower_path = F.lower(F.col("file_path"))
-    path_segments = F.split(lower_path, "/")
-    filename = F.element_at(path_segments, -1)
-
-    cond = F.lit(True)
-
-    ignored_dirs = [d.lower() for d in rules.get("ignored_directories", [])]
-    if ignored_dirs:
-        cond = cond & ~F.arrays_overlap(
-            path_segments,
-            F.array(*[F.lit(d) for d in ignored_dirs]),
-        )
-
-    ignored_files = [f.lower() for f in rules.get("ignored_filenames", [])]
-    if ignored_files:
-        cond = cond & ~filename.isin(ignored_files)
-
-    ignored_suffixes = [
-        s.lower()
-        for s in (
-            rules.get("ignored_suffixes", []) + rules.get("binary_extensions", [])
-        )
-    ]
-    if ignored_suffixes:
-        suffix_checks = [filename.endswith(suffix) for suffix in ignored_suffixes]
-        cond = cond & ~reduce(or_, suffix_checks)
-
-    return cond
-
-
 def clean_file_changes(
     df: DataFrame,
     rules: dict[str, Any],
     reference_time: datetime | None = None,
+    df_loc: DataFrame | None = None,
+    require_loc: bool = False,
 ) -> DataFrame:
-    """Làm sạch bảng file_changes bằng các phép biến đổi PySpark chuẩn."""
-    normalized = (
-        df.withColumn(
-            "file_path",
-            F.regexp_replace(
-                F.regexp_replace(F.trim(F.col("file_path")), r"^\./+", ""),
-                r"/+",
-                "/",
-            ),
-        )
-        .withColumn("author_email", F.lower(F.trim(F.col("author_email"))))
-        .withColumn("author_name", F.trim(F.col("author_name")))
-    )
+    """Làm sạch bảng file_changes và join `loc_after` đã tính trước.
+
+    `loc_after` phải được tính trên dữ liệu thô trước mọi bộ lọc để không làm
+    đứt chuỗi first-parent. Sau khi đã có kết quả, join vào sau bước lọc là an
+    toàn và rẻ hơn.
+    """
+    normalized = normalize_file_path(df)
+    normalized = normalized.withColumn(
+        "author_email", F.lower(F.trim(F.col("author_email")))
+    ).withColumn("author_name", F.trim(F.col("author_name")))
 
     cleaned = normalized.filter(
         # 1. Loại tệp nhị phân (quy ước parser: NULL = binary)
@@ -158,7 +109,7 @@ def clean_file_changes(
         & ~((F.col("added_lines") == 0) & (F.col("deleted_lines") == 0))
         # 3. Loại đường dẫn không rỗng và không thuộc vendor/lockfile/binary ext
         & (F.length(F.col("file_path")) > 0)
-        & _build_not_ignored_path_condition(rules)
+        & build_not_ignored_path_condition(rules)
         # 4. Loại tài khoản bot
         & _build_not_bot_condition(rules.get("bot_substrings", []))
         # 5. Loại outlier author_date
@@ -166,7 +117,32 @@ def clean_file_changes(
     )
 
     # 6. Khử trùng lặp theo khóa logic (FR-06)
-    return cleaned.dropDuplicates(["repo", "commit_hash", "file_path"])
+    cleaned = cleaned.dropDuplicates(["repo", "commit_hash", "file_path"])
+
+    if df_loc is None:
+        if require_loc:
+            raise ValueError(
+                "require_loc=True nhưng không có DataFrame loc; "
+                "hãy chạy processing.loc trước."
+            )
+        return cleaned
+
+    # Raw Parquet có cột loc_after toàn NULL; bỏ trước khi join để tránh trùng cột.
+    cleaned = cleaned.drop("loc_after")
+    loc = df_loc.select(
+        "repo", "commit_hash", "file_path", "loc_after"
+    ).dropDuplicates(["repo", "commit_hash", "file_path"])
+    joined = cleaned.join(loc, on=["repo", "commit_hash", "file_path"], how="left")
+
+    if require_loc:
+        missing = joined.filter(F.col("loc_after").isNull()).limit(1).count()
+        if missing:
+            raise ValueError(
+                "Có file_change sạch nhưng không tìm thấy loc_after tương ứng; "
+                "kiểm tra chuẩn hóa file_path hoặc phạm vi data/loc."
+            )
+
+    return joined
 
 
 def clean_commits(
@@ -198,9 +174,30 @@ def clean_dataset(
     df_file_changes: DataFrame,
     rules: dict[str, Any],
     reference_time: datetime | None = None,
+    df_loc: DataFrame | None = None,
+    require_loc: bool = False,
 ) -> tuple[DataFrame, DataFrame]:
-    """Làm sạch đồng thời file_changes và commits."""
-    cleaned_fc = clean_file_changes(df_file_changes, rules, reference_time)
+    """Làm sạch đồng thời file_changes và commits.
+
+    Merge commit bị loại khỏi cả hai bảng sau khi `loc_after` đã được tính
+    riêng, tránh các hàng file_changes mồ côi của merge.
+    """
+    merge_keys = (
+        df_commits.filter(F.size(F.col("parent_hashes")) > 1)
+        .select("repo", "commit_hash")
+        .distinct()
+    )
+    df_fc_non_merge = df_file_changes.join(
+        merge_keys, on=["repo", "commit_hash"], how="left_anti"
+    )
+
+    cleaned_fc = clean_file_changes(
+        df_fc_non_merge,
+        rules,
+        reference_time,
+        df_loc=df_loc,
+        require_loc=require_loc,
+    )
     cleaned_commits = clean_commits(df_commits, cleaned_fc, rules, reference_time)
     return cleaned_commits, cleaned_fc
 
@@ -236,14 +233,29 @@ def _read_repo_dataset(
     return df
 
 
+def _read_repo_loc(
+    spark: SparkSession,
+    loc_root: Path,
+    repo_name: str,
+) -> DataFrame | None:
+    """Đọc toàn bộ fragment `loc_after` của một repo."""
+    repo_loc_dir = loc_root / f"repo={repo_name}"
+    files = sorted(repo_loc_dir.glob("*.parquet"))
+    if not files:
+        return None
+    return spark.read.parquet(*[p.as_posix() for p in files])
+
+
 def clean_repository(
     spark: SparkSession,
     output_root: Path,
     repo_dir: Path,
     rules: dict[str, Any],
+    loc_root: Path = DEFAULT_LOC_ROOT,
+    require_loc: bool = True,
 ) -> dict[str, Any]:
     """Đọc, làm sạch và ghi Parquet cho đúng 1 repository để tiết kiệm RAM."""
-    repo_name = repo_dir.name
+    repo_name = repo_dir.name.removeprefix("repo=")
     print(f"--- Đang bắt đầu xử lý {repo_name} ---")
 
     df_commits = _read_repo_dataset(spark, repo_dir, "commits")
@@ -256,7 +268,20 @@ def clean_repository(
             "status": "skipped",
         }
 
-    cleaned_commits, cleaned_fc = clean_dataset(df_commits, df_fc, rules)
+    df_loc = _read_repo_loc(spark, loc_root, repo_name)
+    if df_loc is None and require_loc:
+        raise FileNotFoundError(
+            f"[{repo_name}] Không tìm thấy data/loc. "
+            "Chạy processing.loc trước hoặc dùng --no-loc."
+        )
+
+    cleaned_commits, cleaned_fc = clean_dataset(
+        df_commits,
+        df_fc,
+        rules,
+        df_loc=df_loc,
+        require_loc=require_loc,
+    )
 
     # Gom theo khóa partition trước khi ghi để tránh tạo nhiều file nhỏ trên mỗi tuần
     (
@@ -276,31 +301,64 @@ def clean_repository(
     return {
         "repo": repo_name,
         "status": "success",
+        "loc": df_loc is not None,
     }
 
 
 def main() -> None:
     """CLI chạy làm sạch dữ liệu Parquet từ data/parquet -> data/cleaned."""
+    configure_console_encoding()
     parser = argparse.ArgumentParser(description="Clean parsed Parquet datasets with PySpark")
     parser.add_argument("--input-root", type=Path, default=DEFAULT_INPUT_ROOT)
     parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT)
+    parser.add_argument("--loc-root", type=Path, default=DEFAULT_LOC_ROOT)
     parser.add_argument("--rules", type=Path, default=DEFAULT_RULES_PATH)
     parser.add_argument("--repo", action="append", default=[], help="Lọc theo tên thư mục repo=*")
     parser.add_argument("--driver-memory", default="4g")
+    parser.add_argument(
+        "--cores",
+        type=int,
+        default=0,
+        help="Số lõi Spark dùng (0 = tất cả). Dùng khi chạy song song nhiều repo.",
+    )
+    parser.add_argument("--shuffle-partitions", type=int, default=8)
+    parser.add_argument(
+        "--no-loc",
+        action="store_true",
+        help="Cho phép chạy khi chưa có data/loc (loc_after sẽ NULL).",
+    )
     args = parser.parse_args()
 
     rules = load_cleaning_rules(args.rules)
     args.output_root.mkdir(parents=True, exist_ok=True)
+    if not args.no_loc and not args.loc_root.is_dir():
+        raise FileNotFoundError(
+            f"Không tìm thấy thư mục loc: {args.loc_root}. "
+            "Chạy processing.loc trước hoặc dùng --no-loc."
+        )
 
     repo_dirs = sorted(p for p in args.input_root.glob("repo=*") if p.is_dir())
     if args.repo:
         targets = {r if r.startswith("repo=") else f"repo={r}" for r in args.repo}
         repo_dirs = [p for p in repo_dirs if p.name in targets]
 
-    spark = create_spark_session(driver_memory=args.driver_memory)
+    master = "local[*]" if args.cores <= 0 else f"local[{args.cores}]"
+    spark = create_spark_session(
+        driver_memory=args.driver_memory,
+        shuffle_partitions=args.shuffle_partitions,
+        app_name="churn-data-cleaning",
+        master=master,
+    )
     try:
         for repo_dir in repo_dirs:
-            clean_repository(spark, args.output_root, repo_dir, rules)
+            clean_repository(
+                spark,
+                args.output_root,
+                repo_dir,
+                rules,
+                loc_root=args.loc_root,
+                require_loc=not args.no_loc,
+            )
     finally:
         spark.stop()
 
