@@ -9,7 +9,7 @@ và -delta tại `post`, rồi cộng dồn bằng window của Spark.
 Phần đánh số cây chỉ chạm bảng `commits` (3 cột) và chạy bằng Python thuần trên
 driver; phần nặng (join + window trên `file_changes`) do Spark đảm nhiệm.
 """
-
+    
 from __future__ import annotations
 
 import argparse
