@@ -41,8 +41,13 @@ def create_spark_session(
     master: str = "local[*]",
     local_dir: Path | str | None = None,
     warehouse_dir: Path | str | None = None,
+    extra_configs: dict[str, str] | None = None,
 ) -> SparkSession:
-    """Tạo SparkSession với thư mục tạm nằm trong project."""
+    """Tạo SparkSession với thư mục tạm nằm trong project.
+
+    extra_configs được áp dụng sau cấu hình mặc định, dùng cho benchmark
+    (bật/tắt AQE, Spark UI, event log) mà không đổi hành vi pipeline thường.
+    """
     local_path = Path(local_dir) if local_dir is not None else DEFAULT_SPARK_TMP
     warehouse_path = (
         Path(warehouse_dir)
@@ -55,7 +60,7 @@ def create_spark_session(
     local_posix = local_path.as_posix()
     warehouse_posix = warehouse_path.as_posix()
 
-    spark = (
+    builder = (
         SparkSession.builder.appName(app_name)
         .master(master)
         .config("spark.driver.memory", driver_memory)
@@ -74,7 +79,9 @@ def create_spark_session(
             "spark.hadoop.mapreduce.fileoutputcommitter.algorithm.version",
             "2",
         )
-        .getOrCreate()
     )
+    for key, value in (extra_configs or {}).items():
+        builder = builder.config(key, value)
+    spark = builder.getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     return spark
