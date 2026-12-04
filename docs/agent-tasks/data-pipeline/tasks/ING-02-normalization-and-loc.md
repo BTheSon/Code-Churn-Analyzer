@@ -1,0 +1,231 @@
+# ING-02 — Normalization, Cleaning and LOC Reconstruction
+
+## 1. Objective
+
+Xây dựng bước chuẩn hóa trong **ingestion**, chạy trước Kafka:
+
+- Chuẩn hóa path/author.
+- Làm sạch nhiễu theo FR-04.
+- Tính `loc_after` theo first-parent.
+- Phát ra **normalized file-change feed** và **normalized commit feed** đúng contract, để KFK-01 đóng gói event.
+
+## 2. Background
+
+Hiện tại các bước này nằm trong `processing/` và chạy batch trên Parquet:
+
+- `processing/loc.py`: tính `loc_after` theo first-parent, ghi `data/loc`.
+- `processing/cleaning.py`: lọc binary/0-line/merge/bot/generated/date, join LOC.
+- `processing/path_rules.py`: normalize path + filter.
+- `config/cleaning_rules.yaml`: rule.
+
+Theo DEC-04, chuẩn hóa + LOC phải nằm trong ingestion trước Kafka. Task này chuyển/port logic đó sang ingestion (hoặc shared library) và định nghĩa normalized feed. Không tính churn/entropy.
+
+## 3. Source of Truth
+
+**Design document**
+
+- `docs/Phan_tich_thiet_ke_he_thong.md`
+  - §1.2.1 LOC/churn.
+  - §2.4.1 Bảng 2.11.
+  - §2.4.2 ghi chú LOC phải tính tại ingestion.
+  - §2.5.1 luồng nạp.
+- `docs/giá trị cần tính.md` §2, §3.
+- `docs/ghi_chu_ky_thuat.md` §2.2, §5.5.
+
+**Module docs**
+
+- `ingestion/README.md` §7.
+- `processing/README.md` §4.2, §4.5, §6.1, §6.2, §6.11.
+- `ingestion/scripts/parser/README.md` §3, §6.
+
+**Shared contracts**
+
+- `contracts/normalized-file-change-contract.md`.
+- `contracts/normalized-commit-contract.md`.
+- `contracts/kafka-event-contract.md` (output tiêu thụ).
+- `03-decision-log.md` DEC-04, DEC-05, DEC-06.
+
+## 4. Current State
+
+**Existing files**
+
+- `processing/loc.py` (`build_loc`, `_number_forest`, `LOC_SCHEMA`).
+- `processing/cleaning.py` (`clean_dataset`, `clean_file_changes`, `clean_commits`).
+- `processing/path_rules.py` (`normalize_file_path`, `build_not_ignored_path_condition`).
+- `config/cleaning_rules.yaml`.
+- Parser output `data/parquet/repo=*/year=*/week_start=*/{commits,file_changes}`.
+
+**Existing behavior**
+
+- LOC: first-parent forest; `loc_after` có thể âm; `loc_confident=false` khi thiếu root.
+- Cleaning:
+  - binary (`added/deleted` NULL)
+  - 0/0
+  - ignored dirs/lockfile/generated suffix/binary extension
+  - bot substrings
+  - date bounds (>= 1990, không tương lai)
+  - merge (`parent_hashes > 1`)
+  - dedupe `(repo, commit_hash, file_path)`
+- Chưa có whitespace-only; chưa gộp rename.
+
+**Evidence**
+
+- `processing/loc.py` docstring/algorithm.
+- `processing/cleaning.py` `clean_file_changes`.
+- `processing/path_rules.py`.
+- `config/cleaning_rules.yaml`.
+
+**Unknowns**
+
+- Cách phát hiện whitespace-only (GAP-19).
+- Cách gộp rename (GAP-19).
+- Có tái sử dụng Spark trong ingestion hay port thuần Python? Task được chọn cách, nhưng phải đảm bảo LOC đúng và không phá bộ nhớ.
+
+## 5. Scope
+
+- Tạo module/library normalization trong `ingestion/` (hoặc shared package được import bởi ingestion).
+- Port/adapt:
+  - path normalize.
+  - cleaning rules.
+  - LOC first-parent.
+  - merge/bot/date filters.
+- Định nghĩa normalized feed:
+  - iterator/stream hoặc dataset trung gian.
+  - Không bắt buộc Parquet; có thể dùng cấu trúc do task chọn.
+- Định nghĩa normalized commit feed cho KFK-01/ML-01:
+  - `repo_id`, `commit_hash`, `parent_hashes`, `committed_at`, author, `subject`, `body`.
+  - Chỉ commit còn ít nhất một file-change hợp lệ.
+- CLI:
+  - `python -m ingestion.<module> --repo ...`
+  - `--force`, `--from`/`--to` nếu cần.
+- Metadata:
+  - `loc_confident`, `loc_negative`, `filtered_counts`, `run.json`.
+- Test với fixture Git/Parquet nhỏ.
+- Cập nhật README ingestion.
+
+## 6. Out of Scope
+
+- Gửi Kafka (KFK-01).
+- Tính churn/entropy (MET-01).
+- Ghi ClickHouse.
+- Sửa parser schema (trừ khi cần đọc).
+- Quyết định whitespace/rename policy nếu chưa chốt.
+
+## 7. Input Contract
+
+- Parser output:
+  - `commits`: `repo`, `commit_hash`, `parent_hashes`, `author_date`, `author_name`, `author_email`, `subject`, `body`.
+  - `file_changes`: `repo`, `commit_hash`, `file_path`, `author_date`, `author_name`, `author_email`, `added_lines`, `deleted_lines`, `loc_after` (NULL), `is_bugfix` (NULL), `churn_type` (NULL), `schema_version`, `updated_at`.
+- `config/cleaning_rules.yaml`.
+- `repo_id = owner_name`.
+
+## 8. Output Contract
+
+- Normalized feed theo `contracts/normalized-file-change-contract.md`:
+  - `repo_id`, `commit_hash`, `file_path`, `committed_at`, `week_start`, `author_name`, `author_email`, `added_lines`, `deleted_lines`, `loc_after`, `loc_confident`, `is_bugfix`, `churn_type`, `schema_version`, `updated_at`.
+- Normalized commit feed theo `contracts/normalized-commit-contract.md`:
+  - `repo_id`, `commit_hash`, `parent_hashes`, `committed_at`, `author_name`, `author_email`, `subject`, `body`, `schema_version`, `updated_at`.
+  - Chỉ commit còn ít nhất một file-change hợp lệ.
+- Metadata:
+  - `loc_rows`, `loc_negative`, `loc_null`, `loc_unconfident`.
+  - `filtered` theo nhóm: binary, zero_lines, bot, ignored_path, merge, date.
+  - `repo`, `run_at`, `duration`.
+- Không ghi metric.
+
+## 9. Functional Requirements
+
+1. Chuẩn hóa `file_path` thống nhất cho LOC và cleaning.
+2. Lowercase/trim `author_email`; trim `author_name`.
+3. Tính `loc_after` trên raw **trước khi lọc**, theo first-parent.
+4. Giữ `loc_after` âm/NULL; không xóa.
+5. Áp dụng cleaning rules theo config.
+6. Loại merge commit khỏi `file_changes` sau khi LOC.
+7. Deduplicate theo khóa logic.
+8. Sinh `week_start` từ `committed_at`.
+9. Ghi metadata lọc.
+10. Không tính churn/entropy.
+11. Xử lý repo lỗi không chặn repo khác.
+12. Phát normalized commit feed cho commit còn file-change hợp lệ.
+
+## 10. Technical Constraints
+
+- Không đổi `repo_id`, `committed_at`.
+- Không thay NULL bằng 0.
+- Không dùng thứ tự Kafka/file để tính LOC.
+- Không ghi đè dữ liệu repo khác.
+- Ghi atomic nếu tạo file.
+- Ghi nhớ giới hạn RAM: LOC cần toàn bộ commit chain của repo; không nạp tất cả repo cùng lúc.
+- Nếu dùng Spark, tạo session qua `processing.spark.create_spark_session` hoặc factory tương đương; cấu hình UTC.
+- Không import `processing.loc` trực tiếp nếu điều đó tạo phụ thuộc vòng; có thể tách shared library.
+
+## 11. Integration Requirements
+
+- KFK-01 đọc normalized feed; contract là `normalized-file-change-contract` và `normalized-commit-contract`.
+- ING-01 cung cấp raw/commits; nếu incremental, phải ghép được lịch sử cũ.
+- Không phụ thuộc KFK-01.
+- Nếu port LOC khác `processing/loc.py`, phải chứng minh cùng kết quả trên fixture.
+
+## 12. Error Handling and Recovery
+
+| Tình huống | Hành vi |
+|---|---|
+| Thiếu `commits`/`file_changes` | Skip repo + cảnh báo |
+| LOC root thiếu first-parent | `loc_confident=false`; không chặn |
+| `loc_after < 0` | Giữ, cảnh báo, metadata |
+| Path rỗng | Loại + đếm |
+| Config rule sai | Fail rõ |
+| Repo lỗi | Không chặn repo khác |
+| Crash khi ghi | Ghi qua temp/atomic; không publish dở |
+| Incremental thiếu lịch sử | Fail/yêu cầu full; không tính LOC sai |
+
+## 13. GAPs and Open Decisions
+
+- **GAP-19 (BLOCKING):**
+  - whitespace-only changes: cần diff/patch hoặc Git option; chưa chốt.
+  - rename: hiện `--no-renames` tạo xóa + thêm; chưa chốt gộp path.
+  - Nếu chưa chốt: implement phần còn lại + đánh dấu `UNRESOLVED`; không tuyên bố FR-04 hoàn tất.
+- **GAP-11:** `churn_rel` khi `loc_after=0` thuộc MET-01; task này chỉ giữ `loc_after`.
+- **GAP-20:** incremental semantics từ ING-01; nếu thiếu lịch sử, LOC có thể sai.
+- **GAP-04:** đã chốt ingestion; task này thực thi.
+
+## 14. Acceptance Criteria
+
+- [ ] Path normalization thống nhất LOC/cleaning.
+- [ ] Binary/0-line/merge/bot/generated/date được lọc theo config.
+- [ ] `loc_after` đúng first-parent trên fixture.
+- [ ] `loc_confident`/`loc_negative` được ghi.
+- [ ] Deduplicate đúng khóa.
+- [ ] `week_start` thứ Hai.
+- [ ] Normalized feed khớp contract.
+- [ ] Normalized commit feed khớp contract; chỉ commit còn file-change hợp lệ.
+- [ ] Metadata lọc đầy đủ.
+- [ ] Test fixture Git/Parquet nhỏ.
+- [ ] Không tính churn/entropy.
+- [ ] GAP-19 ghi rõ nếu chưa xử lý.
+
+## 15. Definition of Done
+
+- Code + test chạy được bằng môi trường ingestion.
+- Không sửa ngoài phạm vi ingestion/shared library.
+- Không chạy full ingestion trên repo lớn nếu chưa được phép.
+- Handoff ghi rõ:
+  - vị trí module,
+  - format normalized feed,
+  - cách port LOC,
+  - filter counts,
+  - GAP còn lại,
+  - lệnh chạy.
+
+## 16. Handoff Requirements
+
+- File thay đổi.
+- Interface/CLI.
+- Normalized feed schema + ví dụ.
+- Cách tính LOC và khác biệt (nếu có) so với `processing/loc.py`.
+- Test đã chạy.
+- GAP-19/20 status.
+- Hướng dẫn KFK-01 tiêu thụ.
+
+## 17. Context for a Fresh Coding Session
+
+Bạn đang chuyển bước chuẩn hóa/LOC từ `processing/` sang ingestion theo DEC-04. Đọc `processing/loc.py`, `processing/cleaning.py`, `processing/path_rules.py`, `config/cleaning_rules.yaml`, `ingestion/README.md`, và `contracts/normalized-file-change-contract.md`. Mục tiêu là normalized feed trước Kafka, không phải metrics. Giữ `repo_id=owner_name`, `committed_at=author date`, NULL semantics. Whitespace/rename chưa chốt (GAP-19): không tự chọn, ghi rõ.

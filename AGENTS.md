@@ -1,108 +1,95 @@
 # AGENTS.md
 
-## What is actually implemented
+## 1. Project context
 
-The root `README.md` is the **target design** (Git -> Kafka -> Spark streaming/MLlib -> ClickHouse -> FastAPI -> React). The code today is a **batch Parquet pipeline**; do not assume Kafka, streaming, MLlib, or ClickHouse writes exist:
+The root `README.md` describes the target architecture:
 
-- `ingestion/` - clone bare mirrors -> raw `git log` -> Rust `churn-parser` -> Parquet.
-- `processing/` - Spark batch LOC, cleaning, weekly churn/entropy metrics, reports, benchmarks.
-- `storage/clickhouse/init.sql` - DDL only; no job executes it.
-- `api/app/main.py` - only `GET /health`; reads ClickHouse.
-- `frontend/src` - Vite/React scaffold; no API calls yet.
+`Git → Kafka → Spark Streaming / MLlib → ClickHouse → FastAPI → React`
 
-`ingestion/README.md`, `processing/README.md`, `ingestion/scripts/parser/README.md`, and `deploy/README.md` describe the code accurately. Trust them over the root README.
+**The current implementation is a batch Parquet pipeline, not the target architecture.**
 
-## Commands (PowerShell, from repo root unless noted)
+- `ingestion/`: bare Git mirrors, raw git logs, Rust parser, Parquet output.
+- `processing/`: Spark batch processing, LOC reconstruction, cleaning, weekly metrics and reports.
+- `storage/clickhouse/init.sql`: DDL only; no pipeline writer.
+- `api/`: `GET /health`; reads ClickHouse.
+- `frontend/`: Vite/React scaffold.
 
-### Tests
+Do not assume Kafka streaming, MLlib, ClickHouse pipeline writes, or completed API/frontend features exist.
 
-```powershell
-.\processing\.venv\Scripts\python.exe -m pytest tests -q
-.\processing\.venv\Scripts\python.exe -m pytest tests\processing\test_entropy.py -q
-.\processing\.venv\Scripts\python.exe -m pytest "tests\processing\test_metrics.py::test_repo_name_validation" -q
-cargo test --manifest-path ingestion\scripts\parser\Cargo.toml
-```
+## 2. Investigation and decision rules
 
-- Full suite: 34 tests, about 4 minutes (Spark tests). Spark temp dirs are `data/_spark_tmp_test_*` and `data/_spark_warehouse_test_*`.
-- **Use the `processing` venv for Python tests.** Its `pyvenv.cfg` has `include-system-site-packages = true`: it inherits global `pyspark`/`pandas`/`pyarrow` and adds `PyYAML`. Plain `python -m pytest` fails on `No module named 'yaml'`; `ingestion\.venv` lacks PySpark/pandas. If you recreate `processing/.venv` without system site packages, also install `pandas` and `pyarrow` (`requirements.txt` omits them).
-- `tests/integration/test_metrics_sqlite.py` self-skips unless `data/cleaned/file_changes/repo=sqlite_sqlite` and `data/metrics/file_week` exist.
+No project source is automatically authoritative. This includes `AGENTS.md`, READMEs, design documents, source code, tests, and previous agent notes.
 
-### Ingestion (separate venv)
+Before making changes:
 
-```powershell
-.\ingestion\.venv\Scripts\python.exe -m ingestion.scripts.clone_repos
-.\ingestion\.venv\Scripts\python.exe -m ingestion.scripts.extract_commits --repo Sqlite
-cargo run --release --manifest-path ingestion\scripts\parser\Cargo.toml -- --config config\repos.yaml --repo Sqlite
-```
+- Inspect the relevant code, configuration, documentation, and contracts.
+- Distinguish current implementation from intended design.
+- Verify assumptions instead of trusting documentation or code blindly.
+- Do not silently resolve contradictions by choosing one source.
 
-`config/repos.yaml` enables very large repos (linux, firefox, llvm-project, tensorflow...). Pass `--repo Sqlite` for smoke runs; never run full ingestion casually.
+**Ask the user before proceeding when an unresolved issue affects architecture, system behavior, shared contracts, data compatibility, or cross-module integration.**
 
-### Processing
+When asking:
+1. Identify the conflicting evidence and its location.
+2. Explain the technical consequences of the available options.
+3. Give a recommendation when justified.
+4. Wait for the user's decision before implementing the affected change.
 
-```powershell
-$py = ".\processing\.venv\Scripts\python.exe"
-& $py -m processing.loc
-& $py -m processing.cleaning
-& $py -m processing.build_metrics
-& $py -m processing.report_data
-```
+Mark unresolved decisions as `UNRESOLVED` or `AWAITING_USER_DECISION`.
 
-Always invoke as `python -m processing.<module>` **from the repo root**; direct `python processing/loc.py` breaks `from processing...` imports. Order is: `loc` -> `cleaning` -> `build_metrics` -> `report_data`. `verify_loc`, `verify_metrics`, `benchmark_skew`, and `benchmark_layout` are optional side checks.
+Independent work may continue while an unrelated decision is pending. Do not invent assumptions to bypass a blocker.
 
-### API
+After approval, record the decision in the appropriate shared documentation so future sessions follow it.
 
-```powershell
-cd api
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
-```
+## 3. Implementation rules
 
-Reads `CLICKHOUSE_HOST`, `CLICKHOUSE_HTTP_PORT`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DB`, `PIPELINE_STALE_AFTER_MINUTES`. Returns HTTP 503 when ClickHouse or the expected tables are unavailable.
+- Follow the assigned task scope and acceptance criteria.
+- Do not assume another agent's work exists; inspect the repository.
+- Prefer integration through documented, approved contracts rather than implementation details from previous sessions.
+- Do not silently change shared schemas, metric definitions, or interfaces.
+- Avoid unrelated changes and preserve existing behavior unless explicitly required.
+- Do not introduce target architecture components unless the task requires them and the necessary decisions are approved.
+- Inspect the working tree before editing shared files. Do not overwrite another session's changes.
+- Report blockers instead of fabricating dependencies or claiming incomplete work is done.
 
-### Frontend
+## 4. Critical data invariants
 
-```powershell
-cd frontend
-npm run dev
-npm run build   # tsc && vite build
-```
+- `repo_id` comes from `clone_url` as `owner_name`, not the repository `name`.
+- Parquet partitions use `repo=<repo_id>/year=YYYY/week_start=YYYY-MM-DD`; `week_start` is Monday in UTC.
+- Parser output leaves `loc_after`, `is_bugfix`, and `churn_type` as NULL. LOC is reconstructed by `processing.loc` using the first-parent chain.
+- NULL `added_lines` / `deleted_lines` means binary, not zero. Do not replace it with zero without an approved semantic decision.
+- `build_metrics` scoped runs replace selected `file_week` partitions, but entropy is recomputed over the repository's full history.
+- ClickHouse DDL and processing output schemas currently differ. No pipeline loader bridges them. Do not modify either side independently.
 
-No lint or test scripts. TypeScript is strict with `noUnusedLocals` and `noUnusedParameters`. `frontend/dist` is generated; do not edit it.
+For details, consult the relevant module documentation and `docs/ghi_chu_ky_thuat.md`.
 
-### Infra
+## 5. Environment and verification
 
-```powershell
-Copy-Item deploy/.env.example deploy/.env   # optional
-docker compose --project-directory deploy --profile core up -d
-```
+- Use `processing/.venv` for Python tests; use `ingestion/.venv` for ingestion commands.
+- Run processing modules from the repository root using `python -m processing.<module>`.
+- Create Spark sessions through `processing.spark.create_spark_session`.
+- Do not run full ingestion casually; configured repositories include very large projects.
+- `data/` is gitignored and contains generated data, checkpoints, and test scratch space. Do not commit or casually delete it.
+- Parser version changes can invalidate old checkpoints. Inspect compatibility and recovery implications before changing parser/checkpoint behavior.
+- `frontend/dist` is generated; do not edit it manually.
+- Root `README.md` is UTF-16LE. Preserve its encoding when editing.
+- Documentation, comments, CLI text, and user-facing errors should follow the repository's Vietnamese language convention.
 
-Kafka topic `commits.raw` must be created manually. `storage/clickhouse/init.sql` is not mounted or applied automatically.
+Run the narrowest relevant verification first. Use the full test suite or broader checks when the change affects shared behavior or multiple modules. Never claim a check passed unless it was actually executed.
 
-## Data contracts that break things
+Consult module READMEs for exact commands and environment requirements.
 
-- `repo_id` is derived from `clone_url` as `owner_name` (for example `sqlite_sqlite`), not from the `name` field. It names raw dirs, checkpoints, `repo=` partitions, and the `repo` column.
-- Parquet layout: `data/parquet/repo=<repo_id>/year=YYYY/week_start=YYYY-MM-DD/{commits,file_changes}/*.parquet`. `week_start` is Monday in UTC; `year` comes from `week_start`.
-- Parser leaves `loc_after`, `is_bugfix`, `churn_type` as NULL. `loc_after` is computed only by `processing.loc` via the first-parent chain.
-- NULL in `added_lines`/`deleted_lines` means **binary**, not zero. Never replace NULL with 0 for `churn_rel`, `entropy_raw`, or `entropy_norm`.
-- `build_metrics` scoped runs (`--start-week`/`--end-week`, which must be Mondays) replace only selected `file_week` partitions, but entropy is recomputed for the repo's full history.
-- `loc` skips repos with an existing `_SUCCESS` unless `--force`; full `build_metrics` writes to `_staging` before swapping outputs.
-- ClickHouse DDL uses `committed_at`, `file_week_metrics`, `file_week_risk`, and `daily_activity`, while processing emits `author_date`, `file_week`, and `repo_week_entropy`. No loader bridges them; do not patch one side casually.
-- `path_repos` in `config/repos.yaml` is unused; `local_path` is the source of truth. The parser's `repository_path`/`raw_output_path`/`stderr_log_path` overrides are only for single-repo runs.
-- `ingestion/models.py` and `ingestion/numstat_parser.py` are legacy: only `tests/test_numstat_parser.py` uses them. Do not rewire them into the main pipeline.
+## 6. Required references
 
-## Environment gotchas
+Read only the references relevant to the assigned task:
 
-- Root `README.md` is **UTF-16LE** (BOM `FF FE`), so the `read` tool reports it as binary. Read it with `Get-Content README.md` or convert it first. Other READMEs and `docs/` are UTF-8.
-- Create Spark sessions only through `processing.spark.create_spark_session`. It pins local temp/warehouse dirs under `data/_spark*`, sets `SPARK_LOCAL_IP=127.0.0.1`, and uses UTC.
-- `data/` is fully gitignored. Generated Parquet, LOC, cleaned data, metrics, reports, checkpoints, and test scratch space live there; never commit them.
-- Docs, code comments, CLI text, and user-facing errors are in Vietnamese. Keep that style when editing existing files.
-- There is no CI, linter, formatter, or typecheck config. Verification is the pytest suite, `cargo test`, and `npm run build`.
-- Parser upgrades change `parser_version` and reject old checkpoints with exit 2; use a fresh `checkpoint_root` or re-run instead of deleting checkpoint files ad hoc.
+- `ingestion/README.md` — ingestion, parser, raw data, checkpoints.
+- `processing/README.md` — processing order, formulas, CLI, invariants.
+- `ingestion/scripts/parser/README.md` — Rust parser internals.
+- `deploy/README.md` — Kafka and ClickHouse setup.
+- `docs/ghi_chu_ky_thuat.md` — technical decisions and open questions.
+- `.opencode/skills/simplify-code-preserve-logic/SKILL.md` — required workflow for behavior-preserving refactors.
 
-## References
+Task-specific Markdown contracts and acceptance criteria must also be read when referenced by the assigned task.
 
-- `ingestion/README.md` - extraction, raw format, parser, checkpoints.
-- `processing/README.md` - module order, formulas, CLI flags, invariants.
-- `ingestion/scripts/parser/README.md` - Rust parser internals and exit codes.
-- `deploy/README.md` - Kafka/ClickHouse setup and topic creation.
-- `docs/ghi_chu_ky_thuat.md` - decisions and open technical questions.
-- `.opencode/skills/simplify-code-preserve-logic/SKILL.md` - required workflow for behavior-preserving refactors.
+Do not copy entire design documents into task files. Reference the smallest relevant sections instead.

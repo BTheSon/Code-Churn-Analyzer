@@ -1,0 +1,162 @@
+# 03 — Decision Log
+
+## 1. Quy ước
+
+- `CONFIRMED`: người dùng đã xác nhận hoặc đặc tả đã duyệt.
+- `PROPOSED`: đề xuất của agent, chưa duyệt.
+- `SUPERSEDED`: bị thay thế bởi quyết định mới.
+- Không đổi trạng thái nếu không có bằng chứng.
+
+## 2. Quyết định đã chốt
+
+### DEC-01 — Storage chính
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** ClickHouse là storage chính và nguồn dữ liệu phân tích của PTTK. Parquet không phải storage phân tích của PTTK; Parquet chỉ là artifact trao đổi nội bộ/cho Big Data.
+- **Nguồn:** chỉ thị người dùng; `docs/ghi_chu_ky_thuat.md` §1.4.
+- **Ảnh hưởng:** mọi contract/task.
+- **Lưu ý:** mâu thuẫn với `docs/bigdatathuyết minh.docx.md` (Parquet) được ghi nhận, không sửa tài liệu gốc.
+
+### DEC-02 — Phạm vi Task Pack
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** chỉ lập task cho ingestion, normalization/LOC, Kafka, Spark, metrics, ClickHouse, bugfix classifier, risk dataset/training/inference.
+- **Nguồn:** yêu cầu khảo sát.
+- **Ảnh hưởng:** loại frontend/API khỏi task.
+
+### DEC-03 — Stage 3
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** kiểm thử tối ưu, đánh giá chất lượng model, performance test, Test Report thuộc giai đoạn sau. Task hiện tại chỉ cần code có cấu trúc, testable.
+- **Nguồn:** yêu cầu khảo sát.
+- **Ảnh hưởng:** acceptance không yêu cầu precision@k đạt ngưỡng.
+
+### DEC-04 — Vị trí chuẩn hóa/LOC
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** chuẩn hóa, làm sạch và LOC reconstruction nằm trong ingestion, chạy trước Kafka.
+- **Nguồn:** người dùng xác nhận.
+- **Ảnh hưởng:** ING-02; `processing/loc.py`/`cleaning.py` trở thành nguồn logic để chuyển vào ingestion hoặc shared library.
+- **Hệ quả:** KFK-01 nhận normalized feed, không cần Spark làm sạch.
+
+### DEC-05 — Định danh repository
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** `repo_id = owner_name`, ví dụ `sqlite_sqlite`, `godotengine_godot`. Dùng thống nhất cho Parquet partition, Kafka payload, cột `repo` ClickHouse.
+- **Nguồn:** người dùng xác nhận; code hiện tại.
+- **Thay thế:** mô tả `repo` dạng `owner/name` trong Bảng 2.11 được xem là `SUPERSEDED` cho Task Pack.
+- **Ảnh hưởng:** mọi contract.
+
+### DEC-06 — Trường thời gian
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** `committed_at` là author date, chuẩn hóa UTC; dùng xác định `week_start`. Tên trường giữ `committed_at` theo DDL.
+- **Nguồn:** người dùng xác nhận.
+- **Ghi chú:** câu hỏi author date vs committer date trong `ghi_chu_ky_thuat.md` §2.2 được giải quyết theo hướng author date cho phạm vi này; committer date không dùng.
+- **Ảnh hưởng:** parser, Kafka, metrics, ML.
+
+### DEC-07 — Hai loại event
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** topic `commits.raw` chứa hai event type:
+  - `commit`: metadata commit + subject/body.
+  - `file_change`: bản ghi cấp tệp.
+- **Nguồn:** người dùng xác nhận.
+- **Lý do:** classifier cần commit message; không lặp message trong mỗi file-change event.
+- **Ảnh hưởng:** KFK-01, STR-01, ML-01.
+- **Chưa chốt:** nơi lưu label `is_bugfix` (GAP-06).
+
+### DEC-08 — Vị trí Task Pack
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** `docs/agent-tasks/data-pipeline/`.
+- **Nguồn:** người dùng xác nhận.
+
+### DEC-09 — Direct sink + hidden Parquet sync
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:**
+  - Giữ Spark/ML ghi trực tiếp ClickHouse theo thiết kế §2.3.1/§2.3.3.
+  - Bổ sung tool ẩn `tools/ch_sync` đọc Parquet có sẵn hoặc mới tạo, ghi vào ClickHouse cho PTTK.
+  - Tool không thay thế direct sink; không tính metric; không import product modules.
+- **Nguồn:** người dùng xác nhận (đính chính).
+- **Ảnh hưởng:** CH-01, SYNC-01, STR-01, MET-01, ML-04.
+
+### DEC-10 — Shared sink library
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** direct writer và sync tool dùng chung `storage.clickhouse.sink` với ledger/staging/3 mode.
+- **Nguồn:** người dùng yêu cầu xử lý GAP ClickHouse; thiết kế §2.3.3.
+- **Ảnh hưởng:** CH-01 sở hữu sink library; các task khác gọi.
+
+### DEC-11 — Parquet mapping/registry
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** `tools/ch_sync` dùng manifest + registry để ánh xạ Parquet → ClickHouse. Không suy diễn business rule; thiếu cột bắt buộc thì fail; cột optional thiếu ghi NULL.
+- **Nguồn:** yêu cầu người dùng + thiết kế mở.
+- **Ảnh hưởng:** SYNC-01, contract `parquet-sync-contract`.
+
+### DEC-12 — DDL adjustments
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:**
+  - `loc_after`: `Nullable(Int64)`.
+  - `is_bugfix`: `Nullable(Bool)`.
+  - `churn_rel`, `delete_ratio`, `entropy_norm`: `Nullable(Float64)`.
+  - Thêm `repo_week_entropy.entropy_raw` để khớp output processing.
+  - `added_lines`, `deleted_lines`: `UInt64`.
+  - Thêm partition tháng cho bảng tuần/ngày.
+  - Thêm `_sync_ledger` và `*_staging`.
+- **Nguồn:** xử lý GAP-09; code hiện tại cho phép NULL/âm.
+- **Ảnh hưởng:** CH-01; API phải đọc nullable.
+
+### DEC-13 — MV `daily_activity`
+
+- **Trạng thái:** CONFIRMED (thiết kế)
+- **Nội dung:** giữ MV cho append; replace partition thì rebuild `daily_activity` theo tháng từ `file_changes`.
+- **Nguồn:** xử lý GAP-08; thiết kế §2.4.2.
+- **Chưa kiểm chứng:** hành vi `REPLACE PARTITION` với MV trên ClickHouse 24.3 — Stage 3.
+
+### DEC-14 — Writer serialization/precedence
+
+- **Trạng thái:** CONFIRMED (vận hành)
+- **Nội dung:**
+  - Một writer tại một thời điểm cho mỗi scope.
+  - Sync tool từ chối ghi đè batch có `source_version` mới hơn, trừ `--force`.
+  - Ledger kiểm tra batch đang `staging` trên cùng scope.
+- **Nguồn:** xử lý GAP-22.
+- **Ảnh hưởng:** CH-01, SYNC-01, STR-01.
+
+## 3. Quyết định bị thay thế
+
+| Quyết định | Nội dung cũ | Thay thế bởi | Lý do |
+|---|---|---|---|
+| Mô tả `repo` dạng `owner/name` (Bảng 2.11) | Tài liệu gốc | DEC-05 | Code/partition/report dùng `owner_name` |
+| “Không có sync tool, Spark ghi trực tiếp là đủ” (cách hiểu trước) | Hội thoại trước | DEC-09 | Người dùng yêu cầu thêm tool Parquet → CH |
+| “Không cho Spark ghi trực tiếp” (cách hiểu sai) | Hội thoại trước | DEC-09 | Người dùng đính chính |
+
+## 4. Quyết định còn mở
+
+| GAP | Nội dung | Đề xuất hiện tại | Trạng thái |
+|---|---|---|---|
+| GAP-05 | Kafka payload/key/envelope | Envelope + `event_type` + `schema_version=1`, key `repo_id` | PROPOSED |
+| GAP-06 | Label `is_bugfix` | Compacted topic / bảng CH / stream join | UNKNOWN |
+| GAP-10 | `delete_ratio` | Chưa chọn | UNKNOWN |
+| GAP-11 | `churn_rel` khi LOC=0 | Giữ NULL như code | PROPOSED |
+| GAP-12 | `churn_count` | Đếm row sau dedupe | PROPOSED |
+| GAP-13 | Tuần không churn | Giữ NULL | PROPOSED |
+| GAP-14 | `recent_bugfix_frequency` | Đếm commit sửa lỗi distinct | PROPOSED |
+| GAP-15 | Mẫu thiếu cửa sổ tương lai | Loại mẫu + cờ `label_complete` | PROPOSED |
+| GAP-16 | Percent-rank | `(rank-1)/(N-1)`, tie trung bình | PROPOSED |
+| GAP-17 | Artifact store | Filesystem + metadata JSON | PROPOSED |
+| GAP-18 | Watermark/late event | Chưa chọn | UNKNOWN |
+| GAP-19 | Whitespace/rename | Chưa chọn | UNKNOWN |
+| GAP-20 | Incremental/force-push | Delta + full rebootstrap khi rewrite | PROPOSED |
+
+## 5. Quy tắc ghi quyết định mới
+
+1. Thêm mục `DEC-xx` với ngày, người chốt, nguồn.
+2. Ghi rõ ảnh hưởng contract/task.
+3. Cập nhật GAP Register tương ứng.
+4. Nếu breaking: nêu migration/compatibility.
+5. Không sửa quyết định cũ; đánh dấu `SUPERSEDED`.
