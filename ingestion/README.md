@@ -100,6 +100,7 @@ ingestion/
 ├── requirements.txt
 ├── config.py                      # Cấu hình extractor + repo_id + layout đường dẫn
 ├── extractor.py                   # Thư viện trích xuất raw log
+├── normalization/                 # Chuẩn hóa + LOC + normalized feed (ING-02)
 ├── models.py                      # (legacy) dataclass của luồng JSONL cũ
 ├── numstat_parser.py              # (legacy) parse numstat text của luồng JSONL cũ
 └── scripts/
@@ -132,6 +133,8 @@ ingestion/
 
 - Python 3.10+, Git trong `PATH`.
 - Rust toolchain (cargo) cho `scripts/parser`.
+- PySpark 4.x cho bước chuẩn hóa/LOC (`ingestion/normalization`). Môi trường `processing/.venv`
+  đã có sẵn; nếu dùng `ingestion/.venv` thì cài `pyspark` theo `requirements.txt`.
 
 ```powershell
 python -m venv .\ingestion\.venv
@@ -359,7 +362,89 @@ Exit code: `0` thành công, `1` lỗi parse/IO/Parquet, `2` cấu hình/CLI/che
 
 ---
 
-## 8. Legacy: `models.py` / `numstat_parser.py`
+## 8. Bước 4 — Chuẩn hóa, làm sạch và LOC (ING-02)
+
+Chạy **trước Kafka**, đọc parser output `data/parquet` và ghi normalized dataset `data/cleaned`:
+
+- Tính `loc_after` theo first-parent trên **raw trước khi lọc** để không đứt chuỗi.
+- Loại merge, binary (NULL lines), 0-line, path rỗng, ignored dirs/lockfile/generated/binary ext,
+  bot và `author_date` ngoài `config/cleaning_rules.yaml`.
+- Chuẩn hóa `file_path`, trim/lowercase `author_email`, trim `author_name`.
+- Deduplicate theo `(repo, commit_hash, file_path)`.
+- Thêm `week_start` (thứ Hai UTC) và `year` theo `week_start`.
+- Giữ `repo_id = owner_name`, `author_date` = author date; `loc_after` NULL/âm được giữ,
+  `is_bugfix`/`churn_type` để NULL.
+
+Output (giữ tên cột vật lý của registry SYNC-01):
+
+```text
+data/cleaned/
+├── file_changes/repo=<repo_id>/year=YYYY/week_start=YYYY-MM-DD/part-*.parquet
+├── commits/repo=<repo_id>/year=YYYY/week_start=YYYY-MM-DD/part-*.parquet
+├── _meta/repo=<repo_id>.json
+├── _meta/run.json
+├── _partial/<stamp>/                 (tạm, bị xóa sau khi publish)
+└── _quarantine/<stamp>/...           (bản cũ khi dùng --force)
+```
+
+Metadata ghi `rows_file_changes`, `rows_commits`, `loc_rows_raw`, `loc_negative`,
+`loc_unconfident`, `filtered` (merge/binary/zero_lines/empty_path/ignored_path/bot/date/
+duplicate_rows), `forest`, `reference_time` và `unresolved_gaps`.
+
+### 8.1. Cách chạy
+
+```powershell
+# processing/.venv có sẵn pyspark; ingestion/.venv cần cài requirements
+.\processing\.venv\Scripts\python.exe -m ingestion.normalization --repo sqlite_sqlite
+.\processing\.venv\Scripts\python.exe -m ingestion.normalization --repo sqlite_sqlite --force
+.\processing\.venv\Scripts\python.exe -m ingestion.normalization --repo sqlite_sqlite \
+    --now 2026-12-06T00:00:00Z
+```
+
+| Tham số | Mặc định | Mô tả |
+|---|---|---|
+| `--input-root` | `data/parquet` | Parser output |
+| `--output-root` | `data/cleaned` | Normalized output |
+| `--rules` | `config/cleaning_rules.yaml` | Cleaning rules |
+| `--repo` | tất cả | Lọc `repo=<id>` (lặp lại được) |
+| `--force` | tắt | Quarantine output cũ của repo rồi ghi lại |
+| `--now` | hiện tại | Mốc ISO-8601 UTC cho date filter (tái lập test) |
+| `--driver-memory`, `--cores`, `--shuffle-partitions` | `4g`, tất cả, `8` | Cấu hình Spark |
+| `--broadcast-forest` | `auto` | Broadcast bảng first-parent khi ≤ 500k commit |
+
+Exit code: `0` thành công/không có repo, `1` có repo lỗi, `2` config/CLI/thiếu pyspark.
+Một repo lỗi không chặn repo khác.
+
+### 8.2. Normalized feed cho KFK-01/ML-01
+
+Parquet giữ tên cột cũ (`repo`, `author_date`) để SYNC-01 dùng registry hiện có. Lớp feed map
+sang contract `normalized-file-change-contract` / `normalized-commit-contract`:
+
+```python
+from ingestion.normalization.feed import (
+    load_normalized_commits,
+    load_normalized_file_changes,
+)
+
+commits = load_normalized_commits(spark, output_root, repo_id)
+changes = load_normalized_file_changes(spark, output_root, repo_id)
+# commits: repo_id, commit_hash, parent_hashes, committed_at, ...
+# changes: repo_id, commit_hash, file_path, committed_at, week_start, loc_after, ...
+```
+
+KFK-01 phải phát `commit` event trước các `file_change` event của cùng `commit_hash`; thứ tự
+event không dùng để tính LOC (LOC đã tính ở bước này).
+
+### 8.3. GAP còn mở
+
+- **GAP-19:** whitespace-only và gộp rename chưa chốt. Pipeline giữ `--no-renames` (rename thành
+  xóa + thêm) và **không** loại whitespace-only; không tuyên bố FR-04 hoàn tất.
+- **GAP-25:** chưa chốt cách tiêu thụ delta incremental của ING-01. Pipeline chỉ xử lý parser
+  Parquet hiện có; muốn thấy commit delta phải parse delta thành Parquet (chưa có quyết định).
+
+---
+
+## 9. Legacy: `models.py` / `numstat_parser.py`
 
 Hai file này thuộc luồng JSONL cũ (parse numstat text, `committed_at` theo committer date).
 Pipeline mới dùng raw log + Rust parser nên **không** còn đường code nào gọi chúng.
@@ -367,10 +452,11 @@ Giữ lại để tham chiếu và không được đưa trở lại luồng ch�
 
 ---
 
-## 9. Kiểm thử
+## 10. Kiểm thử
 
 ```powershell
-.\ingestion\.venv\Scripts\python.exe -m pytest tests\ingestion -q
+.\ingestion\.venv\Scripts\python.exe -m pytest tests\ingestion -q   # extractor, không cần Spark
+.\processing\.venv\Scripts\python.exe -m pytest tests\ingestion\test_normalization.py -q
 cargo test --manifest-path ingestion\scripts\parser\Cargo.toml
 ```
 
@@ -384,7 +470,7 @@ cargo test --manifest-path ingestion\scripts\parser\Cargo.toml
 
 ---
 
-## 10. Phạm vi không thuộc module
+## 11. Phạm vi không thuộc module
 
 - Kafka, Spark job, ClickHouse.
 - Tính metric nghiệp vụ (`loc_after`, `is_bugfix`, entropy, risk score).

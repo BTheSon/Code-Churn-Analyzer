@@ -229,3 +229,105 @@ Theo DEC-04, chuẩn hóa + LOC phải nằm trong ingestion trước Kafka. Tas
 ## 17. Context for a Fresh Coding Session
 
 Bạn đang chuyển bước chuẩn hóa/LOC từ `processing/` sang ingestion theo DEC-04. Đọc `processing/loc.py`, `processing/cleaning.py`, `processing/path_rules.py`, `config/cleaning_rules.yaml`, `ingestion/README.md`, và `contracts/normalized-file-change-contract.md`. Mục tiêu là normalized feed trước Kafka, không phải metrics. Giữ `repo_id=owner_name`, `committed_at=author date`, NULL semantics. Whitespace/rename chưa chốt (GAP-19): không tự chọn, ghi rõ.
+
+
+---
+
+## 18. Handoff — ING-02 (2026-12-06)
+
+**Outcome:** `COMPLETED` cho phạm vi độc lập. **GAP-19** (whitespace/rename) và **GAP-25**
+(delta incremental) vẫn mở; **FR-04 chưa được tuyên bố hoàn tất**.
+
+### File thay đổi
+
+- `ingestion/normalization/` (mới):
+  - `__init__.py`, `__main__.py`, `cli.py` — package + CLI `python -m ingestion.normalization`.
+  - `spark.py` — SparkSession factory tương đương `processing.spark`, UTC, tmp trong project.
+  - `paths.py` — port `normalize_file_path` + `build_not_ignored_path_condition`.
+  - `loc.py` — port `number_forest` + `compute_loc_from_file_changes`.
+  - `cleaning.py` — port cleaning + `filter_counts`.
+  - `pipeline.py` — đọc parser Parquet, tính LOC, làm sạch, ghi atomic per-repo + metadata.
+  - `feed.py` — map Parquet → contract (`repo_id`, `committed_at`) cho KFK-01/ML-01.
+- `ingestion/requirements.txt` — thêm `pyspark>=4.0.0`.
+- `ingestion/README.md` — thêm §8 (normalization/LOC), cập nhật mục kiểm thử và cấu trúc.
+- `tests/ingestion/test_normalization.py` (mới) — fixture Parquet nhỏ + so sánh với `processing`.
+- `docs/agent-tasks/data-pipeline/02-gap-register.md` — ghi hiện trạng ING-02 cho GAP-19/25.
+
+### CLI
+
+```powershell
+.\processing\.venv\Scripts\python.exe -m ingestion.normalization --repo sqlite_sqlite
+.\processing\.venv\Scripts\python.exe -m ingestion.normalization --repo sqlite_sqlite --force
+.\processing\.venv\Scripts\python.exe -m ingestion.normalization --repo sqlite_sqlite --now 2026-12-06T00:00:00Z
+```
+
+- `--input-root` (mặc định `data/parquet`), `--output-root` (`data/cleaned`), `--rules`
+  (`config/cleaning_rules.yaml`), `--repo` (lặp lại), `--force`, `--now`,
+  `--driver-memory`, `--cores`, `--shuffle-partitions`, `--broadcast-forest`.
+- Exit: `0` thành công/không repo, `1` repo lỗi, `2` config/CLI/thiếu pyspark.
+- Một repo lỗi không chặn repo khác; mỗi repo ghi metadata riêng.
+
+### Output và schema
+
+```text
+data/cleaned/file_changes/repo=<repo_id>/year=YYYY/week_start=YYYY-MM-DD/part-*.parquet
+data/cleaned/commits/repo=<repo_id>/year=YYYY/week_start=YYYY-MM-DD/part-*.parquet
+data/cleaned/_meta/repo=<repo_id>.json
+data/cleaned/_meta/run.json
+data/cleaned/_quarantine/<stamp>/...   (khi --force)
+```
+
+- Giữ tên cột vật lý cũ (`repo`, `author_date`) để registry SYNC-01/contract §9 dùng được;
+  `feed.py` map sang `repo_id`/`committed_at` cho KFK-01.
+- Cột file-change: `repo, commit_hash, file_path, author_date, author_name, author_email,
+  added_lines, deleted_lines, loc_after, loc_confident, is_bugfix, churn_type, schema_version,
+  updated_at, year, week_start`. Commit giữ `parent_hashes`, `subject`, `body`.
+- `schema_version=1`; `updated_at` = thời điểm chạy normalization; `is_bugfix`/`churn_type` NULL.
+- Ghi atomic: Spark ghi vào `_partial/<stamp>`, quarantine bản cũ (nếu `--force`), rồi rename
+  `repo=<id>`; không đụng repo khác. Metadata ghi sau cùng.
+
+### LOC port và bằng chứng tương đương
+
+- Port nguyên thuật toán first-parent interval/window của `processing/loc.py`;
+  tính LOC trên **raw trước khi lọc** (gồm cả merge) rồi mới loại merge/filter/join.
+- `tests/ingestion/test_normalization.py::test_loc_matches_processing_implementation` chạy cả
+  implementation mới và `processing.loc` trên cùng fixture, so sánh `number_forest` rows/summary
+  và toàn bộ `(commit_hash, file_path) → (loc_after, loc_confident)`.
+- `test_cleaning_matches_processing_implementation` so sánh kết quả cleaning với
+  `processing.cleaning.clean_dataset` trên cùng fixture.
+- Metadata LOC: `loc_rows_raw`, `loc_null`, `loc_negative`, `loc_unconfident`.
+
+### Cleaning và metadata
+
+- Normalize path (trim, bỏ `./`, gộp `//`); lowercase/trim email; trim name.
+- Loại binary, 0/0, path rỗng, ignored dirs/lockfile/generated/binary ext, bot, date bounds
+  (>= 1990, không tương lai theo `--now`/hiện tại); dedupe; loại merge khỏi file_changes;
+  bỏ commit không còn file-change hợp lệ.
+- `filtered` đếm độc lập từng nhóm: `merge`, `binary`, `zero_lines`, `empty_path`,
+  `ignored_path`, `bot`, `date`, `duplicate_rows` (các nhóm có thể chồng lấn).
+- `week_start` = thứ Hai UTC; `year` lấy theo `week_start`.
+
+### GAP còn lại
+
+- **GAP-19 (BLOCKING):** whitespace-only chưa phát hiện (cần diff/patch); rename vẫn là xóa + thêm
+  do `--no-renames`, không gộp path. Không tuyên bố FR-04 hoàn tất.
+- **GAP-25 (BLOCKING):** pipeline chỉ đọc parser Parquet hiện có; delta của ING-01 chưa được parse
+  hoặc ghép, nên commit incremental chưa vào normalized feed.
+- `feed.py` chỉ cung cấp DataFrame loader theo contract; KFK-01 phải tự nhóm theo `commit_hash`
+  và phát commit event trước file-change. Chưa có streaming iterator tối ưu bộ nhớ.
+
+### Kiểm chứng đã chạy
+
+- `.\processing\.venv\Scripts\python.exe -m pytest tests\ingestion\test_normalization.py -q`
+  → `7 passed` (311.5s): LOC/cleaning equivalence với `processing`, filter counts,
+  end-to-end Parquet + metadata, `--force`/quarantine, CLI exit 2.
+- `.\ingestion\.venv\Scripts\python.exe -m pytest tests\ingestion -q`
+  → `16 passed, 1 skipped` (module normalization skip vì `ingestion/.venv` chưa cài pyspark).
+- `python -m ingestion.normalization --help` và `--input-root` thiếu → exit 2 đã kiểm tra thủ công.
+- Không chạy normalization trên repo thật/lớn; không chạy full test suite processing.
+
+### Môi trường
+
+- Normalization cần PySpark 4.x. `ingestion/.venv` hiện chưa cài; đã khai báo trong
+  `ingestion/requirements.txt`. Test Spark chạy bằng `processing/.venv` theo quy ước AGENTS
+  ("use processing/.venv for Python tests").

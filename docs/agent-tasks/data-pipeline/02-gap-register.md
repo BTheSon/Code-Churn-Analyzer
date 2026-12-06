@@ -112,6 +112,9 @@ Không tự hạ trạng thái `OPEN`/`UNKNOWN` thành `CONFIRMED` nếu chưa c
 
 **Nguyên tắc:** ING-02 phải có test cho hai trường hợp; nếu chưa chốt cách xử lý, ghi `UNRESOLVED` và không tuyên bố FR-04 hoàn tất.
 
+**Hiện trạng (ING-02, 2026-12-06):** đã port filter hiện có và giữ `--no-renames` (rename = xóa + thêm);
+whitespace-only và gộp rename vẫn `UNRESOLVED`.
+
 ### GAP-20 — Incremental extraction
 
 **Bằng chứng:** `extractor.py` chạy `git log --all` toàn bộ; parser checkpoint chỉ resume cùng raw fingerprint.
@@ -127,6 +130,9 @@ Không tự hạ trạng thái `OPEN`/`UNKNOWN` thành `CONFIRMED` nếu chưa c
 **Đề xuất (PROPOSED, chưa chốt):** ING-02 đọc `extractor.state.json`, xử lý `history.raw` + các delta theo `runs[]` trước khi tính LOC; hoặc parse delta với checkpoint/output root riêng rồi merge fragment. Không chọn thay người dùng.
 
 **Phần độc lập:** ING-01 phát delta đúng format raw và manifest đầy đủ.
+
+**Hiện trạng (ING-02, 2026-12-06):** pipeline chỉ đọc parser Parquet hiện có trong `data/parquet`;
+chưa có đường parse/ghép delta, nên commit incremental chưa vào normalized feed.
 
 ## 5. Quy tắc cập nhật
 
