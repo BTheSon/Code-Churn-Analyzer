@@ -28,6 +28,7 @@ Không tự hạ trạng thái `OPEN`/`UNKNOWN` thành `CONFIRMED` nếu chưa c
 | GAP-09 | DDL vs output metrics | `storage/clickhouse/init.sql`; `processing/metrics.py` | **DEC-11/12**: mapping + nullable + DDL sửa | CH-01, MET-01, SYNC-01 |
 | GAP-21 | Parquet cũ không có manifest/version | `data/cleaned`, `data/metrics` hiện có | **DEC-11/14**: bắt buộc manifest hoặc `--source-version`; từ chối nếu thiếu | SYNC-01 |
 | GAP-22 | Hai writer cùng scope | Direct Spark + sync tool | **DEC-14**: serialize theo scope; `--force`; kiểm tra `source_version` | CH-01, SYNC-01, STR-01 |
+| GAP-20 | Incremental extraction/force-push | FR-03; `extractor.py` | **DEC-15**: delta + state; rewrite → fail + `--force-full` | ING-01, ING-02 |
 
 ## 3. GAP còn mở
 
@@ -45,9 +46,9 @@ Không tự hạ trạng thái `OPEN`/`UNKNOWN` thành `CONFIRMED` nếu chưa c
 | GAP-17 | Model artifact/version | `ghi_chu_ky_thuat.md` §5.4; DB-02 | ML-03, ML-04 | BLOCKING | Lưu ở đâu, format gì, `model_version` convention? | Training pipeline + metadata tối thiểu |
 | GAP-18 | Late event/watermark/đóng tuần | §2.3.2; `ghi_chu_ky_thuat.md` §2 | STR-01, MET-01 | BLOCKING | Watermark bao lâu? Mở lại tuần thế nào? | Ingest + dedupe; chưa finalize |
 | GAP-19 | Whitespace-only và rename | FR-04; `cleaning.py`; `extractor.py` | ING-02 | BLOCKING | Cách phát hiện whitespace? Gộp rename theo path nào? | Các filter hiện có |
-| GAP-20 | Incremental extraction/force-push | FR-03; `extractor.py` | ING-01 | BLOCKING | `git log since` hay `rev-list`? Force-push xử lý sao? | Clone/fetch, bootstrap |
 | GAP-23 | `daily_activity` aggregate state | DDD DB-04; `init.sql` | CH-01, SYNC-01 | NON_BLOCKING | Giữ `AggregateFunction(uniqExact)`? | DDL hiện tại + loader state |
 | GAP-24 | Spark runtime/compose | `deploy/docker-compose.yml` | Stage 3 | DEFERRED | Spark local hay container? | Chạy local theo `processing/spark.py` |
+| GAP-25 | Cách tiêu thụ delta incremental | DEC-15; parser checkpoint; ING-02 §11 | ING-02 | BLOCKING | ING-02 tự ghép bootstrap Parquet + delta raw, hay parse delta với checkpoint/output root riêng rồi merge dataset? | ING-01 đã phát delta + manifest `runs[]` đúng format; ING-02 đọc `extractor.state.json` |
 
 ## 4. GAP chi tiết
 
@@ -115,7 +116,17 @@ Không tự hạ trạng thái `OPEN`/`UNKNOWN` thành `CONFIRMED` nếu chưa c
 
 **Bằng chứng:** `extractor.py` chạy `git log --all` toàn bộ; parser checkpoint chỉ resume cùng raw fingerprint.
 
-**Nguyên tắc:** ING-01 thêm chế độ incremental; không phá bootstrap. Force-push/rewrite phải có chính sách (đề xuất: phát hiện rewrite → yêu cầu full rebootstrap, không trộn raw cũ/mới).
+**Xử lý:** **DEC-15** — delta raw + state atomic; rewrite → `rewrite_detected` và yêu cầu `--force-full`; không sửa parser.
+
+### GAP-25 — Tiêu thụ delta incremental
+
+**Bằng chứng:** parser khóa checkpoint theo `raw_path + size + SHA-256`; delta mới không thể resume checkpoint của `history.raw`. ING-02 §11 yêu cầu "nếu incremental, phải ghép được lịch sử cũ".
+
+**Ảnh hưởng:** ING-02.
+
+**Đề xuất (PROPOSED, chưa chốt):** ING-02 đọc `extractor.state.json`, xử lý `history.raw` + các delta theo `runs[]` trước khi tính LOC; hoặc parse delta với checkpoint/output root riêng rồi merge fragment. Không chọn thay người dùng.
+
+**Phần độc lập:** ING-01 phát delta đúng format raw và manifest đầy đủ.
 
 ## 5. Quy tắc cập nhật
 

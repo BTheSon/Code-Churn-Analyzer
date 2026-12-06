@@ -68,8 +68,8 @@ Không đọc toàn bộ Task Pack nếu task chỉ cần một phần. Mỗi ta
 
 | Task | Trách nhiệm | Phụ thuộc chính | GAP blocking |
 |---|---|---|---|
-| `ING-01` | Repo config, clone/fetch mirror, trích xuất raw, incremental | — | GAP-20 |
-| `ING-02` | Chuẩn hóa + làm sạch + LOC trong ingestion | ING-01 | GAP-19, GAP-20 |
+| `ING-01` | Repo config, clone/fetch mirror, trích xuất raw, incremental | — | — |
+| `ING-02` | Chuẩn hóa + làm sạch + LOC trong ingestion | ING-01 | GAP-19, GAP-25 |
 | `KFK-01` | Kafka event schema + producer hai loại event | ING-02 (contract) | GAP-05, GAP-06 |
 | `STR-01` | Spark Structured Streaming ingest → `file_changes` | KFK-01, CH-01 | GAP-18, GAP-06 |
 | `CH-01` | ClickHouse DDL + shared sink library + ledger/staging | — | GAP-23 |
@@ -134,9 +134,9 @@ SYNC-01 ◄── Parquet có sẵn: data/cleaned, data/metrics, Big Data export
 
 ## 7. Trạng thái quyết định và GAP
 
-- Quyết định đã chốt: xem `03-decision-log.md` (DEC-01..DEC-14).
-- GAP blocking còn mở: `GAP-05`, `GAP-06`, `GAP-10`, `GAP-11`, `GAP-12`, `GAP-13`, `GAP-14`, `GAP-15`, `GAP-16`, `GAP-17`, `GAP-18`, `GAP-19`, `GAP-20`.
-- GAP đã xử lý: `GAP-01`, `GAP-02`, `GAP-03`, `GAP-04`, `GAP-07`, `GAP-08`, `GAP-09` (một phần), `GAP-21`, `GAP-22`.
+- Quyết định đã chốt: xem `03-decision-log.md` (DEC-01..DEC-15).
+- GAP blocking còn mở: `GAP-05`, `GAP-06`, `GAP-10`, `GAP-11`, `GAP-12`, `GAP-13`, `GAP-14`, `GAP-15`, `GAP-16`, `GAP-17`, `GAP-18`, `GAP-19`, `GAP-25`.
+- GAP đã xử lý: `GAP-01`, `GAP-02`, `GAP-03`, `GAP-04`, `GAP-07`, `GAP-08`, `GAP-09` (một phần), `GAP-20`, `GAP-21`, `GAP-22`.
 
 Khi GAP blocking ảnh hưởng task:
 

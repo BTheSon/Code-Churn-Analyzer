@@ -127,6 +127,29 @@
 - **Nguồn:** xử lý GAP-22.
 - **Ảnh hưởng:** CH-01, SYNC-01, STR-01.
 
+### DEC-15 — Incremental raw extraction
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:**
+  - `history.raw` chỉ do `--mode bootstrap` tạo. `--mode incremental` chỉ ghi delta
+    `data/raw/<repo_id>/deltas/<from12>-<to12>.raw` và state atomic
+    `extractor.state.json` (`last_commit_hash`, manifest `runs[]`); không sửa
+    `history.raw` hay parser checkpoint.
+  - Cách phát hiện commit mới: state lưu `tip_hashes` (mọi ref tip đã xử lý) và
+    `last_commit_hash` (HEAD của mirror — nhánh mặc định); Git argv
+    `git log --all ... --stdin` với các dòng `^<tip>`; đếm bằng
+    `git rev-list --all --stdin --count`. `--from-commit` thay tập tip bằng một mốc.
+  - Force-push feature branch không kích hoạt rebootstrap; chỉ rewrite nhánh mặc định (mốc
+    `last_commit_hash`) mới yêu cầu `--force-full`.
+  - Không có commit mới: không tạo raw, status `no_new_commits`, exit `0`.
+  - Force-push/rewrite: nếu commit mốc không còn tồn tại hoặc không còn reachable từ ref nào
+    (`for-each-ref --contains`), status `rewrite_detected`, exit `1`, không trộn raw.
+    Chỉ `--force-full` mới quarantine raw/state/delta cũ và bootstrap lại.
+  - Mặc định `--mode bootstrap` để giữ hành vi cũ.
+- **Nguồn:** người dùng xác nhận ngày 2026-12-06 (chốt GAP-20 và CLI).
+- **Ảnh hưởng:** ING-01; ING-02 phải ghép bootstrap + delta trước khi tính LOC.
+- **Chưa xử lý:** cách ING-02/parser tiêu thụ delta → GAP-25.
+
 ## 3. Quyết định bị thay thế
 
 | Quyết định | Nội dung cũ | Thay thế bởi | Lý do |
@@ -151,7 +174,7 @@
 | GAP-17 | Artifact store | Filesystem + metadata JSON | PROPOSED |
 | GAP-18 | Watermark/late event | Chưa chọn | UNKNOWN |
 | GAP-19 | Whitespace/rename | Chưa chọn | UNKNOWN |
-| GAP-20 | Incremental/force-push | Delta + full rebootstrap khi rewrite | PROPOSED |
+| GAP-25 | Cách ING-02 tiêu thụ delta | Ghép bootstrap + delta trước LOC, dùng manifest `runs[]` | UNKNOWN |
 
 ## 5. Quy tắc ghi quyết định mới
 

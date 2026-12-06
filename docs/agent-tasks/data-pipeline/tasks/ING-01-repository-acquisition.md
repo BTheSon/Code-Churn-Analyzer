@@ -214,3 +214,95 @@ Trong task file hoặc `docs/report/` (nếu được phép), ghi:
 ## 17. Context for a Fresh Coding Session
 
 Bạn đang làm tầng thu thập Git. Repo hiện có clone/fetch mirror và extractor full-history; parser resume chỉ trong cùng raw. Nhiệm vụ là thêm incremental extraction mà không phá bootstrap/checkpoint. Đọc `ingestion/README.md`, `ingestion/extractor.py`, `ingestion/scripts/parser/README.md` §8, và GAP-20. Không đổi `repo_id`, không đổi author date, không đụng Kafka/processing. Nếu chưa chốt force-push, làm phần bootstrap + fetch + status trước và báo rõ.
+
+
+---
+
+## 18. Handoff — ING-01 (2026-12-06)
+
+**Outcome:** `COMPLETED`. GAP-20 đã được người dùng chốt theo **DEC-15**; GAP-25 (tiêu thụ delta)
+được tách riêng cho ING-02.
+
+### File thay đổi
+
+- `ingestion/extractor.py` — state incremental atomic, clone/fetch mirror, phát hiện commit mới,
+  delta raw + `--not <mốc>`, phát hiện rewrite, `--force-full`, status mở rộng.
+- `ingestion/config.py` — `RepoPaths` thêm `state_path` và `delta_dir`.
+- `ingestion/scripts/clone_repos.py` — truyền `git_executable` qua clone/fetch/probe (mặc định
+  `"git"`, CLI cũ không đổi).
+- `ingestion/scripts/extract_commits.py` — `--mode`, `--force-full`, `--no-fetch`,
+  `--from-commit`; exit code 0/1/2.
+- `ingestion/README.md` — sửa argv §6.1 cho khớp code; thêm §6.3 incremental; cập nhật §9.
+- `tests/ingestion/support.py`, `conftest.py`, `test_extractor_incremental.py` — fixture Git thật.
+- `docs/agent-tasks/data-pipeline/03-decision-log.md` — DEC-15.
+- `docs/agent-tasks/data-pipeline/02-gap-register.md` — GAP-20 → đã xử lý; thêm GAP-25.
+- `docs/agent-tasks/data-pipeline/README.md` — cập nhật danh sách GAP.
+
+### CLI và ví dụ
+
+```powershell
+.\ingestion\.venv\Scripts\python.exe -m ingestion.scripts.extract_commits --repo sqlite --mode bootstrap
+.\ingestion\.venv\Scripts\python.exe -m ingestion.scripts.extract_commits --repo sqlite --mode incremental
+.\ingestion\.venv\Scripts\python.exe -m ingestion.scripts.extract_commits --repo sqlite --mode bootstrap --force-full
+```
+
+- Mặc định `--mode bootstrap` (giữ hành vi cũ). `--force-full` luôn chạy bootstrap; status ghi
+  `mode=bootstrap` cho lần chạy thực tế.
+- `--from-commit` chỉ dùng với `incremental` và đúng một repo.
+- Exit: `0` thành công hoặc `no_new_commits`; `1` lỗi repo (gồm `rewrite_detected`);
+  `2` config/CLI.
+
+### State và status
+
+- `data/raw/<repo_id>/extractor.state.json` (atomic): `state_version=1`, `repo_id`,
+  `bootstrap_raw`, `last_commit_hash`, `last_commit_author_date`, `tip_hashes`,
+  `updated_at`, `runs[]`.
+  Mỗi run gồm `run_id`, `mode`, `raw_path`, `from_commit`, `to_commit`, `commits`,
+  `raw_size_bytes`, `created_at`.
+- `data/raw/<repo_id>/deltas/<from12>-<to12>.raw` — raw delta cùng format, publish
+  `.partial` → fsync → rename.
+- `extractor.status.json` thêm `mode`, `from_commit`, `to_commit`, `commits_selected`;
+  `state` ∈ `completed | no_new_commits | rewrite_detected | failed`.
+- Không có commit mới: không tạo raw, status `no_new_commits`, exit 0.
+
+### Phát hiện commit mới và rewrite
+
+- State lưu `tip_hashes` (mọi ref tip đã xử lý) và `last_commit_hash`.
+- Delta: `git log --all --stdin` với mỗi tip một dòng `^<hash>`; đếm bằng
+  `git rev-list --all --stdin --count`. Cách này loại đúng lịch sử đã xử lý trên mọi nhánh,
+  không phát lại commit của nhánh không chứa commit mốc.
+- `--from-commit` thay toàn bộ tập tip bằng một commit mốc (có thể phát lại commit nhánh khác;
+  dedupe thuộc tầng sau).
+- Rewrite: mốc `last_commit_hash` là HEAD của mirror (nhánh mặc định). Nếu
+  `git cat-file -e <mốc>^{commit}` thất bại hoặc `git for-each-ref --contains <mốc>` rỗng
+  → `rewrite_detected`, exit 1, không tạo delta. Force-push feature branch không kích hoạt
+  rebootstrap toàn repo.
+- `--force-full`: quarantine raw/partial/log/status/state/deltas vào
+  `data/raw/<repo_id>/quarantine/<timestamp>/` rồi bootstrap lại.
+
+### Tương thích parser/contract
+
+- Không đổi parser, checkpoint, schema Parquet, `repo_id`, `%aI`, argv cũ của bootstrap.
+- Parser khóa checkpoint theo `raw_path + raw_size + SHA-256`; delta **không thể** resume
+  checkpoint của `history.raw`. Đây là **GAP-25** cho ING-02: ghép bootstrap + delta trước LOC,
+  hoặc parse delta với checkpoint/output root riêng rồi merge. ING-01 chỉ đảm bảo delta đúng
+  format raw và manifest `runs[]`.
+- Khi bootstrap lại, parser cũ sẽ từ chối checkpoint lệch raw (exit 2); cần rebootstrap parser
+  thủ công.
+
+### Kiểm chứng đã chạy
+
+- `.\ingestion\.venv\Scripts\python.exe -m pytest tests\ingestion -q` → `16 passed`
+  (bootstrap byte-equality với `git log` trực tiếp, incremental 3 commit, đa nhánh không phát lại,
+  force-push feature branch, no-new, rewrite + force-full, thiếu state, `--from-commit`,
+  clone mirror thiếu, cô lập lỗi nhiều repo, argv incremental, CLI default/exit 1/exit 2).
+- Không chạy ingestion thật trên repo lớn.
+- Không chạy `cargo test`: parser không thay đổi.
+
+### GAP còn lại
+
+- **GAP-25 (BLOCKING cho ING-02):** cách tiêu thụ delta (merge trước LOC hay parse riêng rồi merge
+  dataset). Chưa chốt.
+- Hạn chế đã biết: kiểm tra rewrite chỉ dựa trên commit mốc; commit cũ khác biến mất khỏi lịch sử
+  nhưng mốc còn reachable sẽ không bị phát hiện. `--from-commit` cũ hơn state có thể phát lại
+  commit đã xử lý (dedupe thuộc tầng sau).

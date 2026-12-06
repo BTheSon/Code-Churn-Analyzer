@@ -34,7 +34,9 @@ scripts/clone_repos.py  ──────────► data/repos/<name>/    
         │
         ▼
 scripts/extract_commits.py ───────► data/raw/<repo_id>/
-        │                             ├── history.raw            (raw git log nguyên bản)
+        │                             ├── history.raw            (bootstrap, raw git log nguyên bản)
+        │                             ├── deltas/<from>-<to>.raw (chỉ commit mới)
+        │                             ├── extractor.state.json   (mốc incremental + manifest delta)
         │                             ├── extractor.status.json  (kết quả lần chạy)
         │                             └── extractor.log          (stderr của Git + sự kiện)
         ▼
@@ -67,7 +69,9 @@ phải thư viện nghiệp vụ dùng lại. Đặt cạnh các script vận h�
 | Sản phẩm | Bên tạo | Bên đọc | Bất biến |
 |---|---|---|---|
 | `data/repos/<name>/` | `clone_repos.py` | extractor | Bare mirror, không working tree |
-| `data/raw/<repo_id>/history.raw` | extractor | parser | Chỉ xuất hiện sau khi Git exit 0; không bao giờ bị append |
+| `data/raw/<repo_id>/history.raw` | extractor (bootstrap) | parser | Chỉ xuất hiện sau khi Git exit 0; không bao giờ bị append; chỉ đổi khi bootstrap/--force-full |
+| `data/raw/<repo_id>/deltas/<from>-<to>.raw` | extractor (incremental) | ING-02 / parser với checkpoint riêng | Chỉ chứa commit chưa xử lý; không thay `history.raw` |
+| `extractor.state.json` | extractor | extractor | Ghi atomic; `last_commit_hash` + manifest `runs[]` |
 | `extractor.status.json` | extractor | người vận hành | Ghi atomic; mô tả lần chạy gần nhất |
 | `data/parquet/...` | parser | Spark/processing | Fragment bất biến, không append vào file đã đóng |
 | `data/checkpoints/<repo_id>/checkpoint.json` | parser | parser | Ghi atomic; gắn với danh tính raw (size + SHA-256) |
@@ -196,28 +200,36 @@ Exit code: `0` thành công (hoặc không có repo enabled), `1` có repo lỗi
 
 ### 6.1. Hành vi
 
-- Chạy Git với `stdout` ghi **trực tiếp** xuống `history.raw.partial`, `stderr` ghi riêng vào
+- Trước khi trích xuất, clone `--mirror` nếu chưa có hoặc `git fetch --prune origin +refs/*:refs/*`
+  nếu đã có (trừ khi dùng `--no-fetch`).
+- Chạy Git với `stdout` ghi **trực tiếp** xuống file `.partial`, `stderr` ghi riêng vào
   `extractor.log`. Không dùng `capture_output`/`communicate`/`PIPE` cho raw.
-- Chỉ `os.replace(.partial → history.raw)` khi Git exit code `0`; nếu lỗi thì giữ `.partial`
+- Chỉ `os.replace(.partial → đích)` khi Git exit code `0`; nếu lỗi thì giữ `.partial`
   để điều tra và ghi trạng thái `failed`.
 - Không nối thêm vào `.partial` còn dở; chính sách overwrite do cấu hình quyết định.
-- Ghi `extractor.status.json` (atomic) với `state`, `repo_id`, `raw_path`, `raw_size_bytes`,
-  `git_exit_code`, timestamps, `duration_seconds`, `error_class`, `error_message`.
+- Ghi `extractor.status.json` (atomic) với `mode`, `state`, `repo_id`, `from_commit`,
+  `to_commit`, `commits_selected`, `raw_path`, `raw_size_bytes`, `git_exit_code`, timestamps,
+  `duration_seconds`, `error_class`, `error_message`.
 
 Git argv (không shell, byte ổn định):
 
 ```text
-git -c core.quotepath=false --no-pager -C <repo> log --all --root --no-merges
-    --reverse --author-date-order
+git -c core.quotepath=false -c log.showSignature=false -c i18n.logOutputEncoding=UTF-8
+    --no-pager -C <repo> log --all --root --diff-merges=first-parent --no-renames
+    --no-mailmap --no-show-signature --encoding=UTF-8
     --format=--COMMIT--%x00%H%x00%P%x00%aI%x00%an%x00%ae%x00%s%x00%b
-    --numstat -z --find-renames=50% --no-ext-diff --no-textconv --no-color
+    --numstat -z --no-ext-diff --no-textconv --no-color
 ```
+
+Chế độ `incremental` dùng thêm `--stdin` và ghi mỗi ref tip đã xử lý thành một dòng
+`^<hash>` (loại toàn bộ lịch sử đã xử lý trên mọi nhánh, không chỉ một commit mốc).
 
 ### 6.2. Cách chạy
 
 ```powershell
-.\ingestion\.venv\Scripts\python.exe -m ingestion.scripts.extract_commits --repo sqlite
-.\ingestion\.venv\Scripts\python.exe -m ingestion.scripts.extract_commits --overwrite replace
+.\ingestion\.venv\Scripts\python.exe -m ingestion.scripts.extract_commits --repo sqlite --mode bootstrap
+.\ingestion\.venv\Scripts\python.exe -m ingestion.scripts.extract_commits --repo sqlite --mode incremental
+.\ingestion\.venv\Scripts\python.exe -m ingestion.scripts.extract_commits --repo sqlite --mode bootstrap --force-full
 ```
 
 | Tham số | Mặc định | Mô tả |
@@ -227,13 +239,44 @@ git -c core.quotepath=false --no-pager -C <repo> log --all --root --no-merges
 | `--git PATH` | từ config | Ghi đè Git executable |
 | `--raw-root PATH` | từ config | Ghi đè thư mục raw |
 | `--overwrite` | từ config | `refuse` hoặc `replace` |
+| `--mode` | `bootstrap` | `bootstrap` (toàn bộ) hoặc `incremental` (chỉ commit mới) |
+| `--force-full` | tắt | Quarantine raw/state/delta cũ rồi bootstrap lại |
+| `--no-fetch` | tắt | Không clone/fetch; chỉ dùng mirror hiện có |
+| `--from-commit HASH` | từ state | Ghi đè commit mốc; chỉ dùng với `incremental` và đúng một repo |
 
-`replace` chuyển raw/log/status cũ vào `data/raw/<repo_id>/quarantine/<timestamp>/` (không xóa)
-rồi chạy lại. Nhiều repo chạy tuần tự; một repo lỗi không chặn repo khác.
+`replace`/`--force-full` chuyển raw/log/status/state/delta cũ vào
+`data/raw/<repo_id>/quarantine/<timestamp>/` (không xóa) rồi chạy lại. Nhiều repo chạy tuần tự;
+một repo lỗi không chặn repo khác.
 
-Exit code: `0` thành công, `1` có repo thất bại, `2` cấu hình/CLI sai.
+Exit code: `0` thành công (kể cả `no_new_commits`), `1` có repo thất bại, `2` cấu hình/CLI sai.
 
-### 6.3. Raw format (đã kiểm chứng trên Git 2.46)
+### 6.3. Chế độ incremental
+
+- `history.raw` chỉ do `bootstrap` tạo; `incremental` không sửa file này.
+- Mỗi lần chạy ghi delta `deltas/<from12>-<to12>.raw` cùng định dạng raw log, publish qua
+  `.partial` → fsync → rename.
+- `extractor.state.json` (atomic) lưu `state_version`, `repo_id`, `bootstrap_raw`,
+  `last_commit_hash`, `last_commit_author_date`, `tip_hashes` (mọi ref tip đã xử lý),
+  `updated_at` và manifest `runs[]` (mỗi lần chạy: `run_id`, `mode`, `raw_path`,
+  `from_commit`, `to_commit`, `commits`, `raw_size_bytes`, `created_at`).
+- Delta loại lịch sử đã xử lý bằng `git rev-list/log --all --stdin` với các dòng `^<tip>`;
+  nhờ vậy commit trên nhánh khác không bị phát lại.
+- Không có commit mới: không tạo file raw, status `no_new_commits`, exit `0`.
+- `--from-commit` ghi đè mốc; nếu chọn commit cũ hơn state, delta có thể phát lại commit đã xử lý
+  (dedupe thuộc tầng sau). Không dùng tùy tiện.
+- **Force-push/rewrite:** `last_commit_hash` là HEAD của mirror (nhánh mặc định). Nếu commit này
+  không còn tồn tại hoặc không còn reachable từ bất kỳ ref nào, extractor dừng với status
+  `rewrite_detected`, exit `1` và **không** trộn raw cũ/mới. Force-push một feature branch
+  không kích hoạt rebootstrap toàn repo (các nhánh được theo dõi qua `tip_hashes`).
+  Chạy `--mode bootstrap --force-full` để quarantine rồi tạo lại lịch sử gốc.
+- **Tương thích parser:** parser khóa checkpoint theo `raw_path + size + SHA-256`, nên delta không
+  thể resume tiếp checkpoint của `history.raw`. Delta phải được parse với checkpoint/output root
+  riêng hoặc được ING-02 ghép với lịch sử bootstrap trước khi tính LOC. Task ING-01 không sửa
+  parser/checkpoint.
+- Khi bootstrap lại (do `--force-full` hoặc `replace`), checkpoint parser cũ sẽ không khớp raw mới
+  và parser dừng với exit `2` — đây là hành vi an toàn có sẵn; cần rebootstrap parser thủ công.
+
+### 6.4. Raw format (đã kiểm chứng trên Git 2.46)
 
 ```text
 --COMMIT--\0<hash>\0<parents>\0<author_date>\0<author_name>\0<author_email>\0<subject>\0<body>\0
@@ -327,18 +370,17 @@ Giữ lại để tham chiếu và không được đưa trở lại luồng ch�
 ## 9. Kiểm thử
 
 ```powershell
-.\ingestion\.venv\Scripts\python.exe -m pytest tests -q
+.\ingestion\.venv\Scripts\python.exe -m pytest tests\ingestion -q
 cargo test --manifest-path ingestion\scripts\parser\Cargo.toml
-python -m pytest tests\integration\test_pipeline_spark.py -q   # Python toàn cục có pyspark
 ```
 
-- `tests/support.py` tạo fixture Git xác định (root, multiline, Unicode author, rename, binary,
-  empty commit, path có space).
-- Test extractor kiểm tra byte-equality giữa file raw và `git` chạy trực tiếp, chính sách
-  overwrite, status JSON và trường hợp Git lỗi.
+- `tests/ingestion/support.py` tạo source repository và bare mirror Git thật trong thư mục tạm.
+- Test extractor kiểm tra bootstrap, incremental (chỉ commit mới), không có commit mới, phát hiện
+  rewrite và `--force-full`, state/status JSON, clone mirror còn thiếu, cô lập lỗi giữa nhiều repo,
+  và exit code CLI.
 - Test parser (Rust) kiểm tra grammar byte, partition tuần giao năm, null của cột chưa tính,
   metadata Parquet, checkpoint/resume và quarantine.
-- Test integration chạy đủ extractor → parser → Spark, xác nhận partition và số liệu khớp Git.
+- Test processing/integration dùng `processing/.venv` theo README tương ứng.
 
 ---
 

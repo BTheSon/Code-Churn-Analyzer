@@ -43,9 +43,14 @@ class Repo:
     description: str
 
 
-def run_git(args: list[str], cwd: Path | None = None) -> None:
+def run_git(
+    args: list[str],
+    cwd: Path | None = None,
+    *,
+    git_executable: str = "git",
+) -> None:
     """Chạy git, để git in trực tiếp tiến trình/lỗi ra console."""
-    cmd = ["git", *args]
+    cmd = [git_executable, *args]
     print(f"  $ {' '.join(cmd)}", flush=True)
     try:
         subprocess.run(cmd, cwd=cwd, check=True)
@@ -55,7 +60,7 @@ def run_git(args: list[str], cwd: Path | None = None) -> None:
         raise RepoError(f"git {' '.join(args)} thất bại (exit code {exc.returncode})") from exc
 
 
-def probe_bare_repository(target: Path) -> bool:
+def probe_bare_repository(target: Path, *, git_executable: str = "git") -> bool:
     """Hỏi Git xem ``target`` có phải bare repository không.
 
     Dùng ``--git-dir`` thay vì dò thư mục ``.git`` để không nhầm với
@@ -65,7 +70,7 @@ def probe_bare_repository(target: Path) -> bool:
         return False
     try:
         result = subprocess.run(
-            ["git", f"--git-dir={target}", "rev-parse", "--is-bare-repository"],
+            [git_executable, f"--git-dir={target}", "rev-parse", "--is-bare-repository"],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -184,27 +189,31 @@ def load_config(config_path: Path) -> tuple[list[Repo], int]:
     return repos, sum(1 for repo in repos if not repo.enabled)
 
 
-def clone_mirror(repo: Repo) -> None:
+def clone_mirror(repo: Repo, *, git_executable: str = "git") -> None:
     """Clone lần đầu vào ``target``; không xóa dữ liệu nếu thất bại."""
     repo.target.parent.mkdir(parents=True, exist_ok=True)
-    run_git(["clone", "--mirror", repo.clone_url, str(repo.target)])
+    run_git(["clone", "--mirror", repo.clone_url, str(repo.target)], git_executable=git_executable)
 
-    if not probe_bare_repository(repo.target):
+    if not probe_bare_repository(repo.target, git_executable=git_executable):
         raise RepoError(
             f"Clone xong nhưng {repo.target} không phải bare repository; "
             "giữ nguyên thư mục để kiểm tra thủ công"
         )
 
 
-def update_mirror(repo: Repo) -> None:
+def update_mirror(repo: Repo, *, git_executable: str = "git") -> None:
     """Cập nhật mirror hiện có bằng refspec đầy đủ của chế độ mirror."""
-    run_git(["fetch", "--prune", "origin", MIRROR_REFSPEC], cwd=repo.target)
+    run_git(
+        ["fetch", "--prune", "origin", MIRROR_REFSPEC],
+        cwd=repo.target,
+        git_executable=git_executable,
+    )
 
-    if not probe_bare_repository(repo.target):
+    if not probe_bare_repository(repo.target, git_executable=git_executable):
         raise RepoError(f"{repo.target} không còn là bare repository sau khi fetch")
 
 
-def sync_repo(repo: Repo) -> str:
+def sync_repo(repo: Repo, *, git_executable: str = "git") -> str:
     """Đồng bộ một repository, trả về 'cloned' hoặc 'fetched'."""
     target = repo.target
 
@@ -212,16 +221,16 @@ def sync_repo(repo: Repo) -> str:
         raise RepoError(f"{target} đã tồn tại nhưng không phải thư mục; không tự xóa")
 
     if target.is_dir() and any(target.iterdir()):
-        if not probe_bare_repository(target):
+        if not probe_bare_repository(target, git_executable=git_executable):
             raise RepoError(
                 f"{target} đã tồn tại nhưng không phải bare Git repository; "
                 "không tự xóa, cần xử lý thủ công"
             )
-        update_mirror(repo)
+        update_mirror(repo, git_executable=git_executable)
         return "fetched"
 
     # Thư mục không tồn tại hoặc rỗng: an toàn để clone vào.
-    clone_mirror(repo)
+    clone_mirror(repo, git_executable=git_executable)
     return "cloned"
 
 

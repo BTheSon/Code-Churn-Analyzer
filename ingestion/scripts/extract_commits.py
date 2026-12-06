@@ -2,8 +2,12 @@
 
 Ví dụ::
 
-    python -m ingestion.scripts.extract_commits --repo postgres
-    python -m ingestion.scripts.extract_commits --overwrite replace
+    python -m ingestion.scripts.extract_commits --repo postgres --mode bootstrap
+    python -m ingestion.scripts.extract_commits --repo postgres --mode incremental
+    python -m ingestion.scripts.extract_commits --repo postgres --mode bootstrap --force-full
+
+``bootstrap`` ghi ``history.raw``; ``incremental`` chỉ ghi delta và cập nhật
+``extractor.state.json``. Trạng thái lần chạy nằm ở ``extractor.status.json``.
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ from ingestion.config import (  # noqa: E402
     OVERWRITE_POLICIES,
     load_extractor_config,
 )
-from ingestion.extractor import extract_all  # noqa: E402
+from ingestion.extractor import MODES, extract_all  # noqa: E402
 from ingestion.scripts.clone_repos import ConfigError, configure_stdio, load_config  # noqa: E402
 
 
@@ -48,12 +52,41 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Chính sách khi đã có raw cũ (mặc định lấy từ config)",
     )
+    parser.add_argument(
+        "--mode",
+        choices=MODES,
+        default="bootstrap",
+        help="bootstrap: toàn bộ lịch sử; incremental: chỉ commit mới (mặc định: bootstrap)",
+    )
+    parser.add_argument(
+        "--force-full",
+        action="store_true",
+        help="Quarantine raw/state cũ và bootstrap lại (dùng sau force-push/rewrite)",
+    )
+    parser.add_argument(
+        "--no-fetch",
+        action="store_true",
+        help="Không clone/fetch mirror; chỉ dùng mirror hiện có",
+    )
+    parser.add_argument(
+        "--from-commit",
+        default=None,
+        metavar="HASH",
+        help="Ghi đè commit mốc cho incremental (chỉ dùng với đúng một repository)",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     configure_stdio()
     args = parse_args(argv)
+
+    if args.from_commit and (args.mode != "incremental" or args.force_full):
+        print(
+            "LỖI CLI: --from-commit chỉ dùng với --mode incremental và không kèm --force-full",
+            file=sys.stderr,
+        )
+        return 2
 
     try:
         repos, _disabled = load_config(Path(args.config))
@@ -80,23 +113,43 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         selected = [repo for repo in selected if repo.name in wanted]
 
+    if args.from_commit and len(selected) != 1:
+        print(
+            "LỖI CLI: --from-commit chỉ dùng khi chọn đúng một repository",
+            file=sys.stderr,
+        )
+        return 2
+
     if not selected:
         print("Không có repository nào cần trích xuất.")
         return 0
 
     try:
-        results = extract_all(selected, config)
+        results = extract_all(
+            selected,
+            config,
+            mode=args.mode,
+            force_full=args.force_full,
+            fetch=not args.no_fetch,
+            from_commit=args.from_commit,
+        )
     except ConfigError as exc:
         print(f"LỖI CẤU HÌNH: {exc}", file=sys.stderr)
         return 2
 
-    print(f"Trích xuất {len(results)} repository vào {config.raw_root}")
+    print(
+        f"Trích xuất {len(results)} repository (mode={args.mode}) vào {config.raw_root}"
+    )
     for result in results:
-        detail = (
-            f"raw={result.raw_path} bytes={result.raw_size_bytes}"
-            if result.ok
-            else f"lỗi={result.error_class}: {result.error_message}"
-        )
+        if result.state == "completed":
+            detail = (
+                f"raw={result.raw_path} commits={result.commits_selected} "
+                f"bytes={result.raw_size_bytes}"
+            )
+        elif result.state == "no_new_commits":
+            detail = "không có commit mới, không tạo raw"
+        else:
+            detail = f"lỗi={result.error_class}: {result.error_message}"
         print(f"  [{result.repo_id}] {result.state} ({result.duration_seconds:.2f}s) {detail}")
 
     failed = [result for result in results if not result.ok]

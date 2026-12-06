@@ -44,6 +44,8 @@ class RepoPaths:
     partial_path: Path
     log_path: Path
     status_path: Path
+    state_path: Path
+    delta_dir: Path
 
 
 def repo_id_for(name: str, clone_url: str) -> str:
@@ -148,4 +150,6 @@ def paths_for_repo(repo: Repo, config: ExtractorConfig) -> RepoPaths:
         partial_path=raw_path.with_name(raw_path.name + ".partial"),
         log_path=config.stderr_log_path or (raw_dir / "extractor.log"),
         status_path=raw_path.parent / "extractor.status.json",
+        state_path=raw_path.parent / "extractor.state.json",
+        delta_dir=raw_path.parent / "deltas",
     )
