@@ -151,6 +151,41 @@ If implementation requires a contract change:
 
 A non-breaking implementation detail may be chosen locally only when it does not alter the observable contract.
 
+### 4.3 GAP preflight (mandatory before implementation)
+
+For any task that comes from a Task Pack, perform a GAP preflight **before editing code**. This is a gate, not a note to add at the end.
+
+1. Read the Task Pack's `02-gap-register.md`, `03-decision-log.md`, the task's `## 13. GAPs and Open Decisions`, and all relevant contracts.
+2. Build a GAP Impact Matrix:
+
+   | GAP | Status | Affected acceptance criteria | Blocking? | Decision needed | Independent work possible? |
+   |---|---|---|---|---|---|
+
+3. Classify every relevant GAP:
+   - `AFFECTED_BLOCKING`: the GAP can change behavior, schema, data compatibility, or a required acceptance criterion.
+   - `AFFECTED_NON_BLOCKING`: only an implementation detail; the contract is sufficient.
+   - `NOT_APPLICABLE`: explain why.
+4. For every `AFFECTED_BLOCKING` GAP:
+   - Do **not** implement the affected part yet.
+   - Present 2–3 concrete options.
+   - State trade-offs, affected tasks/contracts/data, and a recommendation.
+   - Ask the user and wait for a decision.
+5. If the user decides:
+   - Record `DEC-xx` in the decision log.
+   - Update the GAP Register and any affected contract/task.
+   - Then implement.
+6. If no decision is available:
+   - Do only work that is independent of the GAP.
+   - Set the task outcome to `BLOCKED` with reason `AWAITING_USER_DECISION`, or `PARTIALLY_COMPLETED` if useful independent work is complete.
+   - Never label the task `COMPLETED` or `COMPLETED (scoped)` unless the user explicitly approved that reduced scope.
+
+Hard rules:
+
+- Updating the GAP Register at the end is not a substitute for asking before implementing.
+- A `PROPOSED` decision never becomes `CONFIRMED` because code exists.
+- If the task file and GAP Register disagree, stop and report the conflict.
+- The handoff must distinguish `GAP resolved`, `GAP awaiting decision`, and `GAP accepted as non-blocking`.
+
 ## 5. Scope and change control
 
 The assigned task is the boundary of authority.
@@ -228,6 +263,17 @@ Do not claim model quality, production readiness, scalability, or performance wi
 ## 7. Implementation workflow
 
 Follow these phases in order.
+
+### Phase 0 — GAP preflight
+
+1. Read the Gap Register, Decision Log, task §13, and relevant contracts.
+2. Fill the GAP Impact Matrix from §4.3.
+3. Stop all `AFFECTED_BLOCKING` work.
+4. Present options, trade-offs, impact, and a recommendation to the user.
+5. Wait for the decision, or continue only with independent work and mark the task `BLOCKED` / `PARTIALLY_COMPLETED`.
+6. Record the decision before implementing the affected part.
+
+Do not enter Phase A for an affected part until this gate is satisfied.
 
 ### Phase A — Establish baseline
 
@@ -315,6 +361,7 @@ Record facts, not narrative claims:
 - Acceptance criteria: passed / failed / not run, with evidence.
 - Commands/checks run and their actual results.
 - Known limitations and unresolved GAPs.
+- GAP preflight result: GAPs resolved, GAPs awaiting decision, GAPs accepted as non-blocking.
 - Deviations from task instructions and why.
 - Remaining work and exact blockers.
 - Integration notes that a fresh session needs.
@@ -328,10 +375,13 @@ A task is `COMPLETED` only when:
 - Every required acceptance criterion is satisfied.
 - Required verification has been run successfully, or the task explicitly defines an alternative evidence standard.
 - No unresolved blocker invalidates the result.
-- Required handoff artifacts are updated.
+- No `AFFECTED_BLOCKING` GAP remains without an approved decision.
+- Required handoff artifacts are updated, including the GAP preflight result.
 - The final diff has been reviewed.
 
 Use `PARTIALLY_COMPLETED` when useful scoped work is done but one or more acceptance criteria or checks remain incomplete.
+
+A task with `AWAITING_USER_DECISION` is `BLOCKED`, not `COMPLETED`. `COMPLETED (scoped)` is not a status; use `PARTIALLY_COMPLETED` unless the user explicitly approved a named reduced scope.
 
 Use `BLOCKED` when a missing decision, contract, dependency, permission, or environment prevents safe progress.
 
@@ -373,6 +423,7 @@ Keep the final report concise but evidence-based, using this structure:
 
 ### GAP / Rủi ro
 - Remaining unknowns, conflicts, compatibility risks, or follow-up decisions.
+- Mark any blocking decision as `AWAITING_USER_DECISION`; do not present it as a completed assumption.
 - If none, say `Không phát hiện GAP mới trong phạm vi đã kiểm tra`; do not imply the whole project has no GAPs.
 
 ### Handoff
@@ -390,7 +441,9 @@ Before editing:
 - [ ] Required contracts and repository instructions read.
 - [ ] Current code inspected; no assumptions about prior sessions.
 - [ ] Scope, acceptance criteria, dependencies, and prohibited actions understood.
-- [ ] Blocking conflicts/GAPs identified.
+- [ ] GAP preflight completed: Gap Register, Decision Log, task §13, contracts read.
+- [ ] Blocking conflicts/GAPs identified; affected work stopped until decided.
+- [ ] Options + trade-offs + recommendation presented for every blocking GAP.
 
 Before finishing:
 
@@ -399,4 +452,5 @@ Before finishing:
 - [ ] Required checks run; skipped checks explained.
 - [ ] Diff and working tree reviewed.
 - [ ] Task handoff/result recorded in the designated location.
+- [ ] Task status updated in `STATUS.md` when the Task Pack defines one.
 - [ ] Final report uses evidence and truthful status.

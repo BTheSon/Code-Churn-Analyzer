@@ -3,6 +3,7 @@
 ## 1. Phương pháp khảo sát
 
 - Khảo sát ngày 2026-12-04.
+- Tiến độ triển khai sau khảo sát: xem `STATUS.md` (ING-01 đã xong, ING-02 một phần).
 - Đọc source, config, DDL, README, tài liệu thiết kế.
 - Không chạy test, không chạy Docker, không migration, không ingest dữ liệu.
 - Mọi kết luận dưới đây dựa trên bằng chứng file/symbol; không dựa vào tên module.

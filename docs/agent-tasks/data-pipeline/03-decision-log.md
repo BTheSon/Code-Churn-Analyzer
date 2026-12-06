@@ -150,6 +150,24 @@
 - **Ảnh hưởng:** ING-01; ING-02 phải ghép bootstrap + delta trước khi tính LOC.
 - **Chưa xử lý:** cách ING-02/parser tiêu thụ delta → GAP-25.
 
+### DEC-16 — GAP preflight gate
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:**
+  - Trước khi code bất kỳ task nào, phải đọc `02-gap-register.md`, `03-decision-log.md`,
+    mục `## 13` của task và contract liên quan.
+  - Lập GAP Impact Matrix; phân loại `AFFECTED_BLOCKING`, `AFFECTED_NON_BLOCKING`,
+    `NOT_APPLICABLE`.
+  - Với `AFFECTED_BLOCKING`: dừng phần bị ảnh hưởng, đề xuất 2–3 phương án kèm trade-off,
+    ảnh hưởng và recommendation; hỏi người dùng và chờ quyết định.
+  - Chỉ sau khi có `DEC-xx` mới được code phần bị ảnh hưởng; cập nhật GAP Register/contract trước.
+  - Nếu chưa có quyết định: chỉ làm phần độc lập; task là `BLOCKED` với lý do
+    `AWAITING_USER_DECISION` hoặc `PARTIALLY_COMPLETED`.
+  - Không dùng `COMPLETED` hoặc `COMPLETED (scoped)` nếu chưa được người dùng duyệt rõ phạm vi.
+  - Handoff phải phân biệt: GAP resolved / awaiting decision / accepted as non-blocking.
+- **Nguồn:** chỉ thị người dùng 2026-12-06.
+- **Ảnh hưởng:** mọi task; `README.md`, `STATUS.md`, `handoffs/TEMPLATE.md`, skill runner.
+
 ## 3. Quyết định bị thay thế
 
 | Quyết định | Nội dung cũ | Thay thế bởi | Lý do |

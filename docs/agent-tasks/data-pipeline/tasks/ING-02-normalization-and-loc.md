@@ -235,8 +235,10 @@ Bạn đang chuyển bước chuẩn hóa/LOC từ `processing/` sang ingestion 
 
 ## 18. Handoff — ING-02 (2026-12-06)
 
-**Outcome:** `COMPLETED` cho phạm vi độc lập. **GAP-19** (whitespace/rename) và **GAP-25**
-(delta incremental) vẫn mở; **FR-04 chưa được tuyên bố hoàn tất**.
+**Outcome:** `PARTIALLY_COMPLETED` — phần độc lập đã xong, nhưng **GAP-19**
+(whitespace/rename) và **GAP-25** (delta incremental) vẫn **BLOCKING**; **FR-04 chưa được
+tuyên bố hoàn tất**. Theo **DEC-16**, không dùng `COMPLETED (scoped)` khi chưa có quyết định
+của người dùng cho phạm vi rút gọn.
 
 ### File thay đổi
 
@@ -306,6 +308,16 @@ data/cleaned/_quarantine/<stamp>/...   (khi --force)
 - `filtered` đếm độc lập từng nhóm: `merge`, `binary`, `zero_lines`, `empty_path`,
   `ignored_path`, `bot`, `date`, `duplicate_rows` (các nhóm có thể chồng lấn).
 - `week_start` = thứ Hai UTC; `year` lấy theo `week_start`.
+
+### GAP preflight (bổ sung theo DEC-16)
+
+| GAP | Trạng thái | Ảnh hưởng AC | Blocking? | Cần quyết định | Phần độc lập |
+|---|---|---|---|---|---|
+| GAP-19 | OPEN | FR-04, cleaning AC | Có | whitespace-only/rename | Filter hiện có |
+| GAP-25 | OPEN | incremental feed | Có | ghép delta với bootstrap | Normalize parser Parquet |
+
+**Kết luận:** đã làm phần độc lập; không tuyên bố `COMPLETED`; trạng thái `PARTIALLY_COMPLETED`;
+cần người dùng chốt GAP-19/GAP-25 trước khi hoàn tất.
 
 ### GAP còn lại
 

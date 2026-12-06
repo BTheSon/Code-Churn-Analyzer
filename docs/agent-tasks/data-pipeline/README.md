@@ -44,9 +44,10 @@ Không tự ý sửa contract dùng chung. Nếu buộc phải thay đổi, ghi 
 3. `01-current-state-and-architecture.md`.
 4. `02-gap-register.md` — xem GAP nào ảnh hưởng task.
 5. `03-decision-log.md` — xem quyết định đã chốt.
-6. Contract liên quan trực tiếp đến task.
-7. Task file được giao.
-8. Source code được task dẫn chiếu.
+6. `STATUS.md` — xem task nào đã xong, đang chờ quyết định, hay chưa bắt đầu.
+7. Contract liên quan trực tiếp đến task.
+8. Task file được giao.
+9. Source code được task dẫn chiếu.
 
 Không đọc toàn bộ Task Pack nếu task chỉ cần một phần. Mỗi task file có mục “Source of Truth” liệt kê tài liệu/heading cần đọc.
 
@@ -54,15 +55,64 @@ Không đọc toàn bộ Task Pack nếu task chỉ cần một phần. Mỗi ta
 
 - Kiểm tra `git status`; không ghi đè thay đổi của session khác.
 - Đọc source hiện tại; không giả định task trước đã tạo class/function/file nào.
-- Đối chiếu task với GAP Register; nếu task bị block, chỉ làm phần độc lập và báo rõ.
+- Thực hiện **GAP preflight bắt buộc** ở mục 3.3 trước khi sửa code phần bị ảnh hưởng.
 - Không tự chốt GAP về metric/model/idempotency/label.
 
-### 3.3. Sau khi code
+### 3.3. GAP preflight (bắt buộc)
 
-- Cập nhật Handoff trong task file hoặc artifact mà task chỉ định.
-- Ghi rõ: file thay đổi, contract đã dùng, contract thay đổi (nếu có), lệnh đã chạy, kết quả thật, GAP còn lại.
+Trước khi code, phải đọc:
+
+1. `02-gap-register.md`
+2. `03-decision-log.md`
+3. Mục `## 13. GAPs and Open Decisions` của task
+4. Contract liên quan
+
+Sau đó lập **GAP Impact Matrix** ngay trong Handoff hoặc file `handoffs/<TASK-ID>.md`:
+
+| GAP | Trạng thái | Ảnh hưởng AC nào? | Blocking? | Cần quyết định gì? | Phần độc lập làm được? |
+|---|---|---|---|---|---|
+
+Phân loại:
+
+- `AFFECTED_BLOCKING`: có thể đổi behavior, schema, dữ liệu hoặc AC bắt buộc → **dừng phần bị ảnh hưởng**.
+- `AFFECTED_NON_BLOCKING`: chỉ là chi tiết implementation, contract đã đủ → được làm, ghi giả định.
+- `NOT_APPLICABLE`: ghi lý do.
+
+Với mỗi GAP `AFFECTED_BLOCKING`, phải:
+
+1. Đề xuất 2–3 phương án.
+2. Nêu trade-off, ảnh hưởng task/contract/dữ liệu, và recommendation.
+3. Hỏi người dùng và chờ quyết định.
+4. Không code phần bị ảnh hưởng.
+5. Nếu được chốt: ghi `DEC-xx`, cập nhật GAP Register/contract, rồi mới code.
+
+Nếu chưa có quyết định:
+
+- Chỉ làm phần độc lập.
+- Task ghi `BLOCKED` với lý do `AWAITING_USER_DECISION`, hoặc `PARTIALLY_COMPLETED` nếu đã xong phần độc lập.
+- Không dùng `COMPLETED` hoặc `COMPLETED (scoped)` nếu chưa được người dùng duyệt rõ phạm vi.
+
+Mỗi task giữ **17 mục gốc**; khi thực hiện/hoàn thành, thêm mục **18. Handoff / GAP Preflight**
+(hoặc file `handoffs/<TASK-ID>.md`) theo template. Mục 18 không thay thế 17 mục gốc.
+
+### 3.4. Sau khi code
+
+- Cập nhật Handoff trong task file hoặc `handoffs/<TASK-ID>.md` (mẫu: `handoffs/TEMPLATE.md`).
+- Ghi rõ: file thay đổi, contract đã dùng, contract thay đổi (nếu có), lệnh đã chạy, kết quả thật.
+- Ghi GAP preflight: `resolved`, `awaiting decision`, `accepted as non-blocking`.
+- Cập nhật `STATUS.md` nếu task đổi trạng thái.
 - Không tuyên bố test/validation đã pass nếu chưa chạy.
 - Không dùng hội thoại làm nguồn bàn giao.
+
+### 3.5. Trạng thái task
+
+Trạng thái tổng hợp nằm ở `STATUS.md`. Dùng các giá trị:
+
+- `COMPLETED`: mọi AC đạt, check bắt buộc đã chạy, không GAP blocking.
+- `PARTIALLY_COMPLETED`: xong phần độc lập, còn AC/GAP blocking.
+- `BLOCKED`: không thể tiếp tục vì thiếu quyết định/contract/dependency/quyền/môi trường.
+- `AWAITING_USER_DECISION`: lý do block; dùng kèm `BLOCKED` hoặc `PARTIALLY_COMPLETED`.
+- `NOT_STARTED`: chưa có code/handoff.
 
 ## 4. Danh sách task
 
@@ -134,7 +184,7 @@ SYNC-01 ◄── Parquet có sẵn: data/cleaned, data/metrics, Big Data export
 
 ## 7. Trạng thái quyết định và GAP
 
-- Quyết định đã chốt: xem `03-decision-log.md` (DEC-01..DEC-15).
+- Quyết định đã chốt: xem `03-decision-log.md` (DEC-01..DEC-16).
 - GAP blocking còn mở: `GAP-05`, `GAP-06`, `GAP-10`, `GAP-11`, `GAP-12`, `GAP-13`, `GAP-14`, `GAP-15`, `GAP-16`, `GAP-17`, `GAP-18`, `GAP-19`, `GAP-25`.
 - GAP đã xử lý: `GAP-01`, `GAP-02`, `GAP-03`, `GAP-04`, `GAP-07`, `GAP-08`, `GAP-09` (một phần), `GAP-20`, `GAP-21`, `GAP-22`.
 
@@ -185,7 +235,9 @@ Nếu câu trả lời là “không”, task phải bổ sung context hoặc th
 
 ## 11. Trạng thái Task Pack
 
-- Phiên bản: 1.0
+- Phiên bản: 1.1
 - Ngày tạo: 2026-12-04
+- Cập nhật: 2026-12-06 (GAP preflight bắt buộc, `STATUS.md`, handoff template).
 - Trạng thái: sẵn sàng dùng cho các session triển khai.
-- Chưa có source code nào bị thay đổi bởi Task Pack này.
+- Trạng thái task: xem `STATUS.md`.
+- Source code đã bắt đầu được triển khai bởi các task (xem `STATUS.md`); Task Pack không tự thay đổi source.

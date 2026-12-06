@@ -15,6 +15,9 @@ Mức độ:
 
 Không tự hạ trạng thái `OPEN`/`UNKNOWN` thành `CONFIRMED` nếu chưa có quyết định.
 
+**Bắt buộc:** trước khi code, thực hiện GAP preflight theo `DEC-16` và `README.md` §3.3.
+GAP `BLOCKING` phải có quyết định hoặc task chỉ được `PARTIALLY_COMPLETED`/`BLOCKED`.
+
 ## 2. GAP đã xử lý
 
 | ID | Nội dung | Nguồn | Xử lý | Ảnh hưởng |
