@@ -93,3 +93,9 @@ Read only the references relevant to the assigned task:
 Task-specific Markdown contracts and acceptance criteria must also be read when referenced by the assigned task.
 
 Do not copy entire design documents into task files. Reference the smallest relevant sections instead.
+
+## 7. Frontend plan
+
+The agreed implementation plan for the frontend dashboard is `docs/plans/frontend-dashboard.md`. Read it before frontend work and after every context compaction, then continue from its "Trạng thái thực hiện" checklist (section 7). When a phase is finished, update that table in the plan file.
+
+The read API contract used by the frontend adapter is `docs/plans/frontend-api-contract.md` (PROPOSED; do not treat it as final until approved).
