@@ -11,36 +11,14 @@ from pathlib import Path
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-FILE_CHANGE_FEED_COLUMNS = (
-    "repo_id",
-    "commit_hash",
-    "file_path",
-    "committed_at",
-    "week_start",
-    "author_name",
-    "author_email",
-    "added_lines",
-    "deleted_lines",
-    "loc_after",
-    "loc_confident",
-    "is_bugfix",
-    "churn_type",
-    "schema_version",
-    "updated_at",
-)
+from .columns import COMMIT_FEED_COLUMNS, FILE_CHANGE_FEED_COLUMNS
 
-COMMIT_FEED_COLUMNS = (
-    "repo_id",
-    "commit_hash",
-    "parent_hashes",
-    "committed_at",
-    "author_name",
-    "author_email",
-    "subject",
-    "body",
-    "schema_version",
-    "updated_at",
-)
+__all__ = [
+    "COMMIT_FEED_COLUMNS",
+    "FILE_CHANGE_FEED_COLUMNS",
+    "load_normalized_commits",
+    "load_normalized_file_changes",
+]
 
 
 def _read_dataset(spark: SparkSession, root: Path, dataset: str) -> DataFrame:

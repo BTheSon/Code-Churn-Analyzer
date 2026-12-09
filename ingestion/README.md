@@ -101,6 +101,7 @@ ingestion/
 ├── config.py                      # Cấu hình extractor + repo_id + layout đường dẫn
 ├── extractor.py                   # Thư viện trích xuất raw log
 ├── normalization/                 # Chuẩn hóa + LOC + normalized feed (ING-02)
+├── kafka_producer/                # Producer normalized feed -> Kafka (KFK-01)
 ├── models.py                      # (legacy) dataclass của luồng JSONL cũ
 ├── numstat_parser.py              # (legacy) parse numstat text của luồng JSONL cũ
 └── scripts/
@@ -135,6 +136,8 @@ ingestion/
 - Rust toolchain (cargo) cho `scripts/parser`.
 - PySpark 4.x cho bước chuẩn hóa/LOC (`ingestion/normalization`). Môi trường `processing/.venv`
   đã có sẵn; nếu dùng `ingestion/.venv` thì cài `pyspark` theo `requirements.txt`.
+- `pyarrow` + `confluent-kafka` cho producer KFK-01. Producer **không** cần Spark; chạy được
+  bằng `ingestion/.venv` sau khi cài `ingestion/requirements.txt`.
 
 ```powershell
 python -m venv .\ingestion\.venv
@@ -444,7 +447,65 @@ event không dùng để tính LOC (LOC đã tính ở bước này).
 
 ---
 
-## 9. Legacy: `models.py` / `numstat_parser.py`
+## 9. Bước 5 — Phát normalized feed sang Kafka (KFK-01)
+
+Đọc normalized dataset `data/cleaned` và phát hai loại event lên topic `commits.raw` theo
+`contracts/kafka-event-contract.md` (DEC-17):
+
+- Với mỗi commit còn ít nhất một file-change hợp lệ: phát `commit` event **trước**, rồi các
+  `file_change` event của cùng `commit_hash`.
+- Key = `repo_id`; `schema_version=1`; `event_id` deterministic
+  (`sha256(repo_id:commit_hash:commit)` hoặc `sha256(repo_id:commit_hash:file_path)`).
+- `file_change.payload.is_bugfix` = `NULL` khi chưa có label (GAP-06); producer **không** phát
+  label event.
+- Đọc bằng pyarrow theo từng partition tuần, nên bộ nhớ bị chặn theo tuần; không cần Spark.
+
+### 9.1. Cách chạy
+
+Tạo topic (một lần):
+
+```bash
+docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 \
+  --create --if-not-exists --topic commits.raw --partitions 1 --replication-factor 1
+```
+
+```powershell
+# Dry-run: serialize + đếm event, không gửi
+.\ingestion\.venv\Scripts\python.exe -m ingestion.kafka_producer --dry-run --repo sqlite_sqlite
+
+# Gửi thật
+.\ingestion\.venv\Scripts\python.exe -m ingestion.kafka_producer --repo sqlite_sqlite
+```
+
+| Tham số | Mặc định | Mô tả |
+|---|---|---|
+| `--repo` | tất cả | Chỉ phát repo được chọn (lặp lại được) |
+| `--mode` | `bootstrap` | `bootstrap` phát toàn bộ feed; `incremental` hiện đọc cùng feed (GAP-25) |
+| `--dry-run` | tắt | Serialize/đếm, không gửi Kafka |
+| `--output-root` | `data/cleaned` | Normalized Parquet |
+| `--bootstrap-servers`, `--topic`, `--acks`, `--retries`, `--security-protocol` | env | Ghi đè cấu hình |
+| `--no-idempotence` | tắt | Tắt `enable.idempotence` |
+| `--progress-every` | `1000` | Log tiến độ mỗi N commit (0 = tắt) |
+| `--log-level` | `INFO` | Mức log |
+
+Biến môi trường: `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_TOPIC` (mặc định `commits.raw`),
+`KAFKA_SECURITY_PROTOCOL`, `KAFKA_ACKS` (mặc định `all`), `KAFKA_RETRIES`,
+`KAFKA_IDEMPOTENCE` (mặc định `true`), `KAFKA_LINGER_MS`, `KAFKA_BATCH_SIZE`,
+`KAFKA_DELIVERY_TIMEOUT_MS`, `KAFKA_REQUEST_TIMEOUT_MS`, `KAFKA_FLUSH_TIMEOUT_S`.
+
+Exit code: `0` thành công/không có repo, `1` lỗi feed/gửi, `2` config/CLI/thiếu thư viện.
+
+### 9.2. GAP còn mở
+
+- **GAP-06:** chưa chốt nơi lưu/vận chuyển label `is_bugfix`; producer gửi `NULL`, không thêm
+  event label.
+- **GAP-25:** normalized feed chưa có delta incremental; `--mode incremental` chưa lọc delta.
+- Không tuyên bố exactly-once end-to-end; producer dùng idempotent producer + `event_id`
+  deterministic để consumer dedupe.
+
+---
+
+## 10. Legacy: `models.py` / `numstat_parser.py`
 
 Hai file này thuộc luồng JSONL cũ (parse numstat text, `committed_at` theo committer date).
 Pipeline mới dùng raw log + Rust parser nên **không** còn đường code nào gọi chúng.
@@ -452,12 +513,20 @@ Giữ lại để tham chiếu và không được đưa trở lại luồng ch�
 
 ---
 
-## 10. Kiểm thử
+## 11. Kiểm thử
 
 ```powershell
 .\ingestion\.venv\Scripts\python.exe -m pytest tests\ingestion -q   # extractor, không cần Spark
 .\processing\.venv\Scripts\python.exe -m pytest tests\ingestion\test_normalization.py -q
+.\processing\.venv\Scripts\python.exe -m pytest tests\ingestion\test_kafka_producer.py -q
 cargo test --manifest-path ingestion\scripts\parser\Cargo.toml
+```
+
+Integration test producer (cần Kafka thật, tạo topic tạm rồi xóa):
+
+```powershell
+$env:KAFKA_INTEGRATION="1"
+.\processing\.venv\Scripts\python.exe -m pytest tests\ingestion\test_kafka_producer_integration.py -q
 ```
 
 - `tests/ingestion/support.py` tạo source repository và bare mirror Git thật trong thư mục tạm.
@@ -470,8 +539,8 @@ cargo test --manifest-path ingestion\scripts\parser\Cargo.toml
 
 ---
 
-## 11. Phạm vi không thuộc module
+## 12. Phạm vi không thuộc module
 
-- Kafka, Spark job, ClickHouse.
+- Spark Structured Streaming, ClickHouse writer, ML/metric.
 - Tính metric nghiệp vụ (`loc_after`, `is_bugfix`, entropy, risk score).
 - API và giao diện.
