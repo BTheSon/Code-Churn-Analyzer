@@ -144,7 +144,9 @@ Thiết kế §2.3.3 yêu cầu chiến lược idempotency riêng, không dựa
 
 ## 13. GAPs and Open Decisions
 
-- **GAP-23:** aggregate state `daily_activity`; giữ DDL hiện tại, ghi rõ.
+> Cập nhật 2026-12-09: **GAP-23 được chấp nhận non-blocking bởi DEC-20**.
+
+- **GAP-23 (accepted non-blocking — DEC-20):** giữ `AggregateFunction(uniqExact, String)`.
 - **GAP-07/08:** đã chốt DEC-09..14.
 - **GAP-09:** nullable/mapping; task này thực thi.
 - **GAP-10..13:** cột nullable; sink không điền giá trị.
@@ -189,3 +191,128 @@ Thiết kế §2.3.3 yêu cầu chiến lược idempotency riêng, không dựa
 ## 17. Context for a Fresh Coding Session
 
 Bạn đang xây tầng persistence ClickHouse. Đọc `contracts/clickhouse-schema-contract.md`, `contracts/clickhouse-sink-contract.md`, `storage/clickhouse/init.sql`, `test_dedupe.sql`, và `docs/ghi_chu_ky_thuat.md` §5.2. Mục tiêu là DDL đúng + sink idempotent dùng chung, không chứa metric. Không chạy migration trên dữ liệu thật. `daily_activity` dùng MV cho append, rebuild theo tháng cho replace.
+
+---
+
+## 18. Handoff — CH-01 (2026-12-09)
+
+**Outcome:** `COMPLETED` — DDL + sink library đã xong; unit test và integration
+test trên ClickHouse 24.3 (container `clickhouse/clickhouse-server:24.3`) đều pass.
+
+### GAP preflight (DEC-16)
+
+| GAP | Trạng thái | Ảnh hưởng AC | Blocking? | Cần quyết định | Phần độc lập |
+|---|---|---|---|---|---|
+| GAP-23 | CONFIRMED (DEC-20) | aggregate state `daily_activity` | Không | — | Giữ `AggregateFunction(uniqExact)` |
+| GAP-07/08 | RESOLVED (DEC-09/10/13) | 3 mode, MV, rebuild | Không | — | Toàn bộ sink |
+| GAP-09 | RESOLVED (DEC-11/12) | nullable, partition, ledger | Không | — | DDL |
+| GAP-10..13 | GAP-10 OPEN; 11..13 RESOLVED (DEC-18) | sink chỉ ghi NULL cho cột nullable | Không | — | Sink không tính metric |
+| GAP-17 | RESOLVED (DEC-19) | `model_version` do caller | Không | — | Sink nhận chuỗi |
+
+Kết luận: không còn GAP blocking cho CH-01.
+
+### File thay đổi
+
+- `storage/clickhouse/init.sql` — DDL canonical mới:
+  - `added_lines`/`deleted_lines` → `UInt64`;
+  - `loc_after` → `Nullable(Int64)`; `is_bugfix` → `Nullable(Bool)`;
+  - `churn_rel`/`delete_ratio`/`entropy_contrib` → `Nullable(Float64)`;
+  - thêm `repo_week_entropy.entropy_raw`;
+  - partition tháng cho `file_week_metrics`, `file_week_risk`, `repo_week_entropy`,
+    `daily_activity`;
+  - thêm `_sync_ledger`.
+- `storage/clickhouse/sink/` (mới):
+  - `errors.py` — mã lỗi ổn định (`WRITER_BUSY`, `STALE_SOURCE`, ...).
+  - `tables.py` — spec 5 bảng, khóa logic, cột bắt buộc/optional, staging.
+  - `values.py` — chuẩn hóa/validate giá trị, scope, SQL literal.
+  - `client.py` — `ClickHouseClient` protocol + `HttpClickHouseClient` (HTTP, stdlib).
+  - `schema.py` — đọc `init.sql`, tạo staging bằng `CREATE TABLE ... AS`.
+  - `ledger.py` — đọc/ghi ledger, writer-busy, stale-source, clock đơn điệu.
+  - `sink.py` — `ClickHouseSink` + `BatchHandle` + `LoadResult`.
+  - `__init__.py` — public API.
+- `storage/__init__.py`, `storage/clickhouse/__init__.py` — package import.
+- `storage/clickhouse/README.md` — hướng dẫn API, mode, ledger, schema, test.
+- `tests/storage/test_clickhouse_sink_unit.py` — 16 test với fake client.
+- `tests/storage/test_clickhouse_sink_integration.py` — 7 test với ClickHouse thật
+  (gate bằng `CLICKHOUSE_INTEGRATION=1`).
+- Task Pack: `DEC-17..20`, cập nhật register/contracts/README/STATUS.
+
+### Sink API
+
+- `ensure_schema()`
+- `begin_batch(batch_id, source, source_version, scope, mode, target_table="file_changes", checksum="", force=False)`
+- `load_file_changes(handle, rows, mode=None, rebuild_daily=True)`
+- `replace_table_scope(handle, table, rows)`
+- `rebuild_daily_activity(handle, months)`
+- `commit_batch(handle)` / `fail_batch(handle, error)`
+
+`rows` nhận list dict, iterable dict, hoặc Spark DataFrame/Row
+(`toLocalIterator`/`collect`). Sink không import `processing`/`ingestion`/`api`.
+
+### Ba mode
+
+- `append_new` (`file_changes`): staging → `LEFT ANTI JOIN` theo
+  `(repo, commit_hash, file_path)` → insert; MV `daily_activity` tự chạy.
+- `upsert_partition` (`file_changes`): staging = batch + `file_changes FINAL`
+  của tháng → `REPLACE PARTITION`; rebuild `daily_activity` theo tháng.
+- `replace_scope` (`file_changes`, `file_week_metrics`, `file_week_risk`,
+  `repo_week_entropy`): staging = batch + phần ngoài scope trong tháng →
+  `REPLACE PARTITION`; rebuild daily nếu là `file_changes`.
+
+### Đọc dữ liệu
+
+- 4 bảng `ReplacingMergeTree`: đọc bằng `FINAL`/`argMax(updated_at)`.
+- `daily_activity`: `uniqExactMerge(commits)`, `sum(added)`, `sum(deleted)`.
+
+### Kiểm chứng đã chạy
+
+- `.\processing\.venv\Scripts\python.exe -m pytest tests\storage -q`
+  (unit, fake client) → `16 passed`.
+- `.\processing\.venv\Scripts\python.exe -m pytest tests\storage -q` với
+  `CLICKHOUSE_INTEGRATION=1` (ClickHouse 24.3 thật) → **`23 passed`**
+  (16 unit + 7 integration).
+- `.\processing\.venv\Scripts\python.exe -m compileall -q storage tests\storage`
+  → OK.
+- `load_init_sql()` tách đúng 7 câu lệnh (5 bảng + MV + ledger).
+
+Integration test đã kiểm chứng trên ClickHouse 24.3:
+
+- `init.sql` + staging tạo được (`ensure_schema`).
+- `append_new`: cùng batch → skip; batch khác cùng dữ liệu → anti-join ghi 0;
+  MV `daily_activity` không cộng lặp.
+- `upsert_partition`: bản mới theo `updated_at` thắng; rebuild `daily_activity`
+  đúng tháng.
+- `replace_scope`: chỉ thay scope được chỉ định, repo khác không đổi.
+- Thiếu cột bắt buộc → `failed` ledger; `STALE_SOURCE`; `WRITER_BUSY`;
+  crash giả lập giữa load và commit → rerun an toàn.
+- Không chạy `test_dedupe.sql` vì script đó `TRUNCATE` bảng canonical của
+  database đang dùng; integration test đã bao phủ hành vi MV/ReplacingMergeTree.
+
+### Deviations / lưu ý
+
+- Bảng staging không khai báo trong `init.sql` mà do `ensure_schema()` tạo bằng
+  `CREATE TABLE IF NOT EXISTS <staging> AS <target>` (đúng contract §9.2, bảo đảm
+  cùng engine/partition/khóa).
+- Sink dùng HTTP interface + `urllib` thay vì thêm dependency Python, để chạy
+  được trong mọi venv hiện có. Đây là chi tiết implementation, không đổi contract.
+- Với `upsert_partition`/`replace_scope`, partition tháng có thể còn nhiều bản vật
+  lý cùng khóa; `FINAL` chọn `updated_at` lớn nhất. `rebuild_daily_activity` cũng
+  đọc `file_changes FINAL` nên tổng daily không cộng lặp.
+- `rows_written` của mode replace là số dòng logic trong batch. Với `append_new`,
+  sink đếm anti-join trước khi insert: `X-ClickHouse-Summary.written_rows` cộng cả
+  hàng MV ghi vào `daily_activity` nên không dùng trực tiếp được (phát hiện khi
+  chạy integration test).
+- Ledger có clock đơn điệu trong process để tránh tie `updated_at` ở mili-giây;
+  giả định một writer trên mỗi scope (đúng DEC-14).
+- Chưa chạy migration trên bất kỳ database chia sẻ nào.
+
+### Handoff cho task sau
+
+- `STR-01`: tạo handle với `source="spark_stream"`, `target_table="file_changes"`,
+  mode `append_new`; truyền `batch_id` ổn định từ `foreachBatch`; `is_bugfix=NULL`
+  khi chưa có label; gọi `commit_batch` sau khi `load_file_changes` thành công.
+- `MET-01`: mode `replace_scope` cho `file_week_metrics`/`repo_week_entropy`,
+  `scope={"weeks": [...]}`; cột `delete_ratio` để `None` (GAP-10).
+- `ML-04`: mode `replace_scope` cho `file_week_risk`, `model_version` theo DEC-19.
+- `SYNC-01`: dùng cùng sink; `batch_id`/`checksum` từ manifest; `source="parquet_sync"`;
+  xử lý `STALE_SOURCE`/`WRITER_BUSY`/`LEDGER_CONFLICT`.

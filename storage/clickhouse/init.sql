@@ -1,13 +1,15 @@
 -- ============================================================================
 -- Code Churn Analyzer - ClickHouse canonical schema
--- Five analysis tables only. All timestamps are stored in UTC.
--- Week boundaries use toMonday(committed_at).
+-- Năm bảng phân tích + ledger nội bộ. Mọi thời gian lưu UTC.
+-- Tuần bắt đầu thứ Hai (toMonday). Nguồn: contracts/clickhouse-schema-contract.md.
+--
+-- Bảng staging (*_staging) không khai báo ở đây; storage.clickhouse.sink tạo
+-- bằng "CREATE TABLE ... AS <target>" để bảo đảm cùng cấu trúc/partition.
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------
 -- 1. file_changes
--- Source table at file/commit granularity.
--- Logical key: (repo, commit_hash, file_path)
+-- Dữ liệu cấp tệp/commit. Khóa logic: (repo, commit_hash, file_path).
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS file_changes
 (
@@ -17,10 +19,10 @@ CREATE TABLE IF NOT EXISTS file_changes
     committed_at    DateTime('UTC'),
     author_name     String,
     author_email    String,
-    added_lines     UInt32,
-    deleted_lines   UInt32,
-    loc_after       UInt32,
-    is_bugfix       Bool,
+    added_lines     UInt64,
+    deleted_lines   UInt64,
+    loc_after       Nullable(Int64),
+    is_bugfix       Nullable(Bool),
     churn_type      String DEFAULT '',
     schema_version  UInt32,
     updated_at      DateTime64(3, 'UTC')
@@ -31,8 +33,8 @@ ORDER BY (repo, commit_hash, file_path);
 
 -- ----------------------------------------------------------------------------
 -- 2. file_week_metrics
--- Churn, activity and entropy contribution per file/repository/week.
--- Logical key: (repo, week_start, file_path)
+-- Churn/hoạt động/đóng góp entropy theo tệp/repo/tuần.
+-- Khóa logic: (repo, week_start, file_path).
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS file_week_metrics
 (
@@ -40,20 +42,20 @@ CREATE TABLE IF NOT EXISTS file_week_metrics
     week_start       Date,
     file_path        String,
     churn_abs        Float64,
-    churn_rel        Float64,
-    delete_ratio     Float64,
+    churn_rel        Nullable(Float64),
+    delete_ratio     Nullable(Float64),
     churn_count      UInt32,
     n_authors        UInt32,
-    entropy_contrib  Float64,
+    entropy_contrib  Nullable(Float64),
     updated_at       DateTime64(3, 'UTC')
 )
 ENGINE = ReplacingMergeTree(updated_at)
+PARTITION BY toYYYYMM(week_start)
 ORDER BY (repo, week_start, file_path);
 
 -- ----------------------------------------------------------------------------
 -- 3. file_week_risk
--- Risk score produced by the MLlib job.
--- Logical key: (repo, week_start, file_path)
+-- Điểm rủi ro do job MLlib sinh. Khóa logic: (repo, week_start, file_path).
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS file_week_risk
 (
@@ -65,12 +67,12 @@ CREATE TABLE IF NOT EXISTS file_week_risk
     updated_at     DateTime64(3, 'UTC')
 )
 ENGINE = ReplacingMergeTree(updated_at)
+PARTITION BY toYYYYMM(week_start)
 ORDER BY (repo, week_start, file_path);
 
 -- ----------------------------------------------------------------------------
 -- 4. repo_week_entropy
--- Normalized entropy per repository/week.
--- Logical key: (repo, week_start)
+-- Entropy chuẩn hóa theo repo/tuần. Khóa logic: (repo, week_start).
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS repo_week_entropy
 (
@@ -78,21 +80,22 @@ CREATE TABLE IF NOT EXISTS repo_week_entropy
     week_start    Date,
     n_files       UInt32,
     total_churn   Float64,
-    entropy_norm  Float64,
+    entropy_raw   Nullable(Float64),
+    entropy_norm  Nullable(Float64),
     updated_at    DateTime64(3, 'UTC')
 )
 ENGINE = ReplacingMergeTree(updated_at)
+PARTITION BY toYYYYMM(week_start)
 ORDER BY (repo, week_start);
 
 -- ----------------------------------------------------------------------------
 -- 5. daily_activity
--- Aggregate of commit activity by repository/day/author.
--- Logical key: (repo, day, author_email)
--- Aggregate states:
---   commits -> uniqExact over commit_hash (repeated loads do not inflate)
---   added   -> sum state
---   deleted -> sum state
---   author_name -> max only for display; email remains the identity
+-- Tổng hợp hoạt động theo repo/ngày/tác giả.
+-- Khóa logic: (repo, day, author_email).
+-- Aggregate state (DEC-20):
+--   commits -> uniqExact trên commit_hash, đọc bằng uniqExactMerge
+--   added/deleted -> sum state
+--   author_name -> max, chỉ để hiển thị; email là định danh
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS daily_activity
 (
@@ -105,11 +108,11 @@ CREATE TABLE IF NOT EXISTS daily_activity
     deleted      SimpleAggregateFunction(sum, UInt64)
 )
 ENGINE = AggregatingMergeTree
+PARTITION BY toYYYYMM(day)
 ORDER BY (repo, day, author_email);
 
--- Materialized View feeding daily_activity at INSERT time.
--- It intentionally does not deduplicate: Spark must dropDuplicates before
--- writing the source table. Repeated source INSERTs will inflate added/deleted.
+-- MV chỉ dành cho đường append. Không deduplicate: sink phải anti-join trước
+-- khi INSERT, còn đường replace phải rebuild daily_activity theo tháng.
 CREATE MATERIALIZED VIEW IF NOT EXISTS daily_activity_mv
 TO daily_activity
 AS
@@ -123,3 +126,28 @@ SELECT
     sum(deleted_lines) AS deleted
 FROM file_changes
 GROUP BY repo, day, author_email;
+
+-- ----------------------------------------------------------------------------
+-- 6. _sync_ledger (nội bộ)
+-- Điều phối idempotency/retry theo batch_id + target_table.
+-- status: received | staging | committed | failed
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS _sync_ledger
+(
+    batch_id       String,
+    source         LowCardinality(String),
+    target_table   String,
+    mode           LowCardinality(String),
+    scope_hash     String,
+    status         LowCardinality(String),
+    rows_in        UInt64,
+    rows_written   UInt64,
+    checksum       String,
+    source_version DateTime64(3, 'UTC'),
+    error          String,
+    started_at     DateTime64(3, 'UTC'),
+    finished_at    Nullable(DateTime64(3, 'UTC')),
+    updated_at     DateTime64(3, 'UTC')
+)
+ENGINE = ReplacingMergeTree(updated_at)
+ORDER BY (batch_id, target_table);
