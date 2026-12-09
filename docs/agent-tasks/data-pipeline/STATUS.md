@@ -1,6 +1,6 @@
 # STATUS — Task Pack Data Pipeline
 
-- Cập nhật: 2026-12-06
+- Cập nhật: 2026-12-09
 - Nguồn trạng thái: task file §18 (nếu có), `handoffs/<TASK-ID>.md`, GAP Register, git history.
 - Không đánh dấu `COMPLETED` nếu còn GAP blocking chưa có quyết định.
 
@@ -10,15 +10,15 @@
 |---|---|---|---|---|
 | `ING-01` | `COMPLETED` | Commit `c09f9a7`; `ingestion/extractor.py`; `tests/ingestion/test_extractor_incremental.py`; handoff claims 16 passed | — | task §18 |
 | `ING-02` | `PARTIALLY_COMPLETED` | Commit `25270b6`; `ingestion/normalization/`; `tests/ingestion/test_normalization.py`; handoff claims 7 passed | GAP-19, GAP-25 | task §18 |
-| `KFK-01` | `NOT_STARTED` | Không có producer/Kafka code | GAP-05, GAP-06 | — |
+| `KFK-01` | `COMPLETED` | `ingestion/kafka_producer/`; `tests/ingestion/test_kafka_producer*.py` → 19 passed (1 integration Kafka thật) | — (GAP-06 dùng NULL) | task §18 |
 | `STR-01` | `NOT_STARTED` | Không có `readStream`/`writeStream`/`foreachBatch` | GAP-18, GAP-06 | — |
-| `CH-01` | `NOT_STARTED` | Không có `storage/clickhouse/sink/`; DDL cũ vẫn là baseline | GAP-23 (non-blocking), GAP-09 | — |
-| `SYNC-01` | `NOT_STARTED` | Không có `tools/ch_sync/` | GAP-21, GAP-22 (đã chốt), CH-01 chưa xong | — |
-| `MET-01` | `NOT_STARTED` | Có transform batch cũ `processing/metrics.py`/`entropy.py`, chưa có runner/CH output theo task | GAP-10..13 | — |
-| `ML-01` | `NOT_STARTED` | Không có classifier/artifact | GAP-06, GAP-17 | — |
-| `ML-02` | `NOT_STARTED` | Không có risk dataset/percent-rank | GAP-14..16 | — |
-| `ML-03` | `NOT_STARTED` | Không có training/artifact | GAP-17 | — |
-| `ML-04` | `NOT_STARTED` | Không có inference/`file_week_risk` writer | GAP-16..18 | — |
+| `CH-01` | `COMPLETED` | `storage/clickhouse/init.sql`; `storage/clickhouse/sink/`; `tests/storage` → 23 passed trên ClickHouse 24.3 | — (GAP-23 accepted non-blocking, DEC-20) | task §18 |
+| `SYNC-01` | `NOT_STARTED` | Không có `tools/ch_sync/` | CH-01 chưa hoàn tất integration (GAP-21/22 đã chốt) | — |
+| `MET-01` | `NOT_STARTED` | Có transform batch cũ `processing/metrics.py`/`entropy.py`, chưa có runner/CH output theo task | GAP-10, GAP-18 | — |
+| `ML-01` | `NOT_STARTED` | Không có classifier/artifact | GAP-06 | — |
+| `ML-02` | `NOT_STARTED` | Không có risk dataset/percent-rank | GAP-06, GAP-14..16 | — |
+| `ML-03` | `NOT_STARTED` | Không có training/artifact | GAP-14..16 (phụ thuộc ML-02) | — |
+| `ML-04` | `NOT_STARTED` | Không có inference/`file_week_risk` writer | GAP-16, GAP-18 | — |
 
 ## 2. Ghi chú theo task
 
@@ -38,6 +38,27 @@
   - FR-04 chưa hoàn tất.
 - Code đã commit `25270b6`; handoff gốc đã commit, bản sửa trạng thái đang ở working tree.
 - Handoff cũ ghi `COMPLETED cho phạm vi độc lập`; theo skill hiện hành đổi thành `PARTIALLY_COMPLETED` để phản ánh đúng GAP blocking.
+
+### CH-01 — COMPLETED
+
+- Đã cập nhật `init.sql` theo contract (nullable, partition tháng, `entropy_raw`,
+  `_sync_ledger`) và tạo package `storage/clickhouse/sink/` với 3 mode,
+  ledger, writer-busy/stale-source, `rebuild_daily_activity`.
+- `GAP-23` accepted non-blocking (DEC-20); không còn GAP blocking.
+- Unit + integration: `tests/storage` với `CLICKHOUSE_INTEGRATION=1`
+  → **23 passed** trên ClickHouse 24.3 (container `clickhouse-server:24.3`).
+- Integration đã xác nhận append idempotent/MV không cộng lặp, upsert theo
+  `updated_at`, replace đúng scope, failed/stale/busy ledger, crash-rerun an toàn.
+- Handoff: task §18.
+
+### KFK-01 — COMPLETED
+
+- Producer đọc `data/cleaned` bằng pyarrow, phát `commit` trước `file_change`,
+  key `repo_id`, `event_id` deterministic, `schema_version=1`.
+- `GAP-05` chốt (DEC-17); `GAP-06` xử lý bằng `is_bugfix=NULL` (không phát label event).
+- Unit: 18 passed; integration Kafka thật: 1 passed; normalization regression: 7 passed.
+- `--mode incremental` chưa lọc delta (GAP-25); không tuyên bố exactly-once.
+- Handoff: task §18.
 
 ### Các task còn lại — NOT_STARTED
 
