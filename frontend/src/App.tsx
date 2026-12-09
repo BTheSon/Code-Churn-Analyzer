@@ -1,14 +1,19 @@
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { AppShell } from '@/app/layout/AppShell'
+import { DashboardPage } from '@/pages/dashboard/DashboardPage'
+import { PipelinePage } from '@/pages/pipeline/PipelinePage'
+
 function App() {
   return (
-    <main className="app-shell">
-      <section className="app-intro" aria-labelledby="app-title">
-        <p className="app-eyebrow">Code Churn Analyzer</p>
-        <h1 id="app-title">Code Churn Analyzer</h1>
-        <p className="app-description">
-          Khung giao diện dashboard phân tích biến động mã nguồn.
-        </p>
-      </section>
-    </main>
+    <BrowserRouter>
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route index element={<DashboardPage />} />
+          <Route path="pipeline" element={<PipelinePage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
   )
 }
 
