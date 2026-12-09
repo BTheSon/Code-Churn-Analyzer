@@ -4,7 +4,7 @@
 
 Định nghĩa message trên topic `commits.raw` giữa `ING-02`/`KFK-01` và `STR-01`.
 
-Topic name `commits.raw` lấy từ `deploy/README.md` (CONFIRMED). Phần envelope/field chi tiết là **PROPOSED** cho đến khi có quyết định khác (GAP-05).
+Topic name `commits.raw` lấy từ `deploy/README.md` (CONFIRMED). Phần envelope/field chi tiết đã được chốt bởi **DEC-17** (2026-12-09), trước đó là đề xuất cho GAP-05.
 
 ## 2. Topic và key
 

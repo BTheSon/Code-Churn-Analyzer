@@ -32,24 +32,24 @@ GAP `BLOCKING` phải có quyết định hoặc task chỉ được `PARTIALLY_
 | GAP-21 | Parquet cũ không có manifest/version | `data/cleaned`, `data/metrics` hiện có | **DEC-11/14**: bắt buộc manifest hoặc `--source-version`; từ chối nếu thiếu | SYNC-01 |
 | GAP-22 | Hai writer cùng scope | Direct Spark + sync tool | **DEC-14**: serialize theo scope; `--force`; kiểm tra `source_version` | CH-01, SYNC-01, STR-01 |
 | GAP-20 | Incremental extraction/force-push | FR-03; `extractor.py` | **DEC-15**: delta + state; rewrite → fail + `--force-full` | ING-01, ING-02 |
+| GAP-05 | Kafka payload/key/envelope | Bảng 2.11; `deploy/README.md`; `kafka-event-contract.md` | **DEC-17**: chốt envelope + `schema_version=1` + key `repo_id` + `event_id` sha256 | KFK-01, STR-01 |
+| GAP-11 | `churn_rel` khi `loc_after = 0` | `metrics.py`; `giá trị cần tính.md` | **DEC-18**: giữ NULL khi LOC NULL/âm/0 | MET-01, ML-02 |
+| GAP-12 | Đơn vị `churn_count` | `metrics.py`; DDD §9 | **DEC-18**: số commit duy nhất sau dedupe | MET-01, ML-02 |
+| GAP-13 | Tuần không churn/`total_churn = 0` | `entropy.py`; `ghi_chu_ky_thuat.md` §5.5 | **DEC-18**: giữ NULL, không thay 0 | MET-01 |
+| GAP-17 | Model artifact/version | `ghi_chu_ky_thuat.md` §5.4; DB-02 | **DEC-19**: filesystem `data/models/<model_type>/<model_version>/` + metadata JSON; `model_version=<model_type>-<YYYYMMDD>-<NNN>` | ML-01, ML-03, ML-04 |
+| GAP-23 | `daily_activity` aggregate state | DDD DB-04; `init.sql` | **DEC-20**: giữ `AggregateFunction(uniqExact, String)`, đọc `uniqExactMerge` | CH-01, SYNC-01 |
 
 ## 3. GAP còn mở
 
 | ID | Nội dung | Nguồn | Ảnh hưởng task | Mức độ | Câu hỏi cần chốt | Phần độc lập có thể làm |
 |---|---|---|---|---|---|---|
-| GAP-05 | Kafka payload/key/envelope chi tiết | `Phan_tich_thiet_ke_he_thong.md` Bảng 2.11; `deploy/README.md` topic `commits.raw` | KFK-01, STR-01 | BLOCKING | Dùng đúng bộ trường Bảng 2.11? Có thêm `event_id`, `event_type`, `produced_at`, `schema_version`? Key `repo_id`? | Topic name, producer skeleton, schema validation |
 | GAP-06 | Nơi lưu/vận chuyển label `is_bugfix` | Thiết kế không có bảng commits; hai event type | KFK-01, STR-01, ML-01, ML-02 | BLOCKING | Compacted topic `commit_labels`, bảng CH mới, hay stream-stream join? | Classifier training; STR-01 ghi `is_bugfix` NULL |
 | GAP-10 | Mẫu số `delete_ratio` | `giá trị cần tính.md` §2; DDD §9; `ghi_chu_ky_thuat.md` §5.5 | MET-01, ML-02 | BLOCKING | `deleted/LOC_after` hay `deleted/(added+deleted)`? Khi mẫu 0? | Churn/entropy; `delete_ratio` để NULL |
-| GAP-11 | `churn_rel` khi `loc_after = 0` | `metrics.py` trả NULL; thiết kế chưa chốt | MET-01, ML-02 | BLOCKING | NULL hay 0? Có dùng `loc_after` âm? | Giữ NULL như code hiện tại |
-| GAP-12 | Đơn vị `churn_count` | `metrics.py` đếm row/commit; DDD §9 | MET-01, ML-02 | BLOCKING | Commit duy nhất hay số sự kiện? | Đếm row sau dedupe, ghi rõ |
-| GAP-13 | Tuần không churn/`total_churn=0` | `entropy.py` trả NULL; `ghi_chu_ky_thuat.md` §5.5 | MET-01 | BLOCKING | Bỏ bản ghi, NULL, hay 0? | Giữ NULL như code hiện tại |
 | GAP-14 | Cách đếm `recent_bugfix_frequency` | `giá trị cần tính.md` §12 | ML-02 | BLOCKING | Số commit sửa lỗi khác nhau hay số lần tệp bị chạm? | Feature window/tính theo contract |
 | GAP-15 | Mẫu thiếu cửa sổ tương lai 4 tuần | `giá trị cần tính.md` §13 | ML-02 | BLOCKING | Loại mẫu hay gán nhãn 0? | Có cờ `label_complete` |
 | GAP-16 | Percent-rank tie/repo nhỏ/inference | `giá trị cần tính.md` §14 | ML-02, ML-04 | BLOCKING | `(rank-1)/(N-1)`, average/max rank? N=1? Phân phối lúc inference? | Hàm percent-rank có test |
-| GAP-17 | Model artifact/version | `ghi_chu_ky_thuat.md` §5.4; DB-02 | ML-03, ML-04 | BLOCKING | Lưu ở đâu, format gì, `model_version` convention? | Training pipeline + metadata tối thiểu |
 | GAP-18 | Late event/watermark/đóng tuần | §2.3.2; `ghi_chu_ky_thuat.md` §2 | STR-01, MET-01 | BLOCKING | Watermark bao lâu? Mở lại tuần thế nào? | Ingest + dedupe; chưa finalize |
 | GAP-19 | Whitespace-only và rename | FR-04; `cleaning.py`; `extractor.py` | ING-02 | BLOCKING | Cách phát hiện whitespace? Gộp rename theo path nào? | Các filter hiện có |
-| GAP-23 | `daily_activity` aggregate state | DDD DB-04; `init.sql` | CH-01, SYNC-01 | NON_BLOCKING | Giữ `AggregateFunction(uniqExact)`? | DDL hiện tại + loader state |
 | GAP-24 | Spark runtime/compose | `deploy/docker-compose.yml` | Stage 3 | DEFERRED | Spark local hay container? | Chạy local theo `processing/spark.py` |
 | GAP-25 | Cách tiêu thụ delta incremental | DEC-15; parser checkpoint; ING-02 §11 | ING-02 | BLOCKING | ING-02 tự ghép bootstrap Parquet + delta raw, hay parse delta với checkpoint/output root riêng rồi merge dataset? | ING-01 đã phát delta + manifest `runs[]` đúng format; ING-02 đọc `extractor.state.json` |
 
@@ -57,18 +57,12 @@ GAP `BLOCKING` phải có quyết định hoặc task chỉ được `PARTIALLY_
 
 ### GAP-05 — Kafka event envelope
 
-**Bằng chứng:** Bảng 2.11 mô tả trường file-change; `deploy/README.md` đã có topic `commits.raw`; chưa có schema JSON.
+**Bằng chứng:** Bảng 2.11 mô tả trường file-change; `deploy/README.md` đã có topic `commits.raw`.
 
-**Ảnh hưởng:** KFK-01, STR-01.
+**Trạng thái:** **RESOLVED** bởi **DEC-17** (2026-12-09).
 
-**Đề xuất (PROPOSED, chưa chốt):**
-
-- Một topic `commits.raw`, key `repo_id`, 1 partition cho môi trường dev.
-- Envelope: `event_type`, `event_id`, `schema_version`, `produced_at`, `repo_id`, `payload`.
-- `event_type`: `commit` hoặc `file_change`.
-- `schema_version = 1`.
-
-**Cần chốt:** có dùng đúng envelope này không; có thêm `source`/`ingest_run_id` không.
+**Chốt:** dùng đúng envelope trong `contracts/kafka-event-contract.md`; không thêm
+`source`/`ingest_run_id` trong phạm vi hiện tại. Thư viện Kafka client vẫn do KFK-01 chọn.
 
 ### GAP-06 — Label `is_bugfix`
 
@@ -89,7 +83,10 @@ GAP `BLOCKING` phải có quyết định hoặc task chỉ được `PARTIALLY_
 
 **Bằng chứng:** `processing/metrics.py`, `entropy.py` có hành vi hiện tại nhưng chưa được người dùng chốt; `giá trị cần tính.md` và `ghi_chu_ky_thuat.md` §5.5 ghi rõ còn mở.
 
-**Nguyên tắc:** Task MET-01 giữ đúng hành vi hiện tại ở phần đã có bằng chứng, nhưng không tuyên bố đó là quyết định cuối. Nếu cần giá trị mới, phải chờ chốt.
+**Đã chốt (DEC-18, 2026-12-09):** GAP-11 (`churn_rel=NULL` khi LOC NULL/âm/0), GAP-12
+(`churn_count` = số commit duy nhất sau dedupe), GAP-13 (tuần không churn giữ NULL).
+
+**Còn mở:** **GAP-10** `delete_ratio` — chưa chọn mẫu số; cột giữ `NULL`.
 
 ### GAP-14..16 — Risk dataset/percent rank
 
@@ -101,7 +98,11 @@ GAP `BLOCKING` phải có quyết định hoặc task chỉ được `PARTIALLY_
 
 **Bằng chứng:** `ghi_chu_ky_thuat.md` §5.4; DDD DB-02.
 
-**Nguyên tắc:** Không lưu artifact trong ClickHouse. ML-03 tạo artifact ngoài + metadata; `model_version` là chuỗi do training sinh. Nơi lưu cụ thể chờ chốt; task dùng interface `ModelArtifactStore` có adapter filesystem.
+**Trạng thái:** **RESOLVED** bởi **DEC-19** (2026-12-09).
+
+**Chốt:** filesystem `data/models/<model_type>/<model_version>/` (`artifact.json` +
+`metadata.json`); `model_version = <model_type>-<YYYYMMDD>-<NNN>`, duy nhất và bất biến;
+code dùng interface `ModelArtifactStore` với adapter filesystem. Không lưu artifact trong ClickHouse.
 
 ### GAP-18 — Late event/watermark
 

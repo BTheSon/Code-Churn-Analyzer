@@ -168,6 +168,63 @@
 - **Nguồn:** chỉ thị người dùng 2026-12-06.
 - **Ảnh hưởng:** mọi task; `README.md`, `STATUS.md`, `handoffs/TEMPLATE.md`, skill runner.
 
+### DEC-17 — Kafka event envelope
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** chốt envelope và key của topic `commits.raw` đúng như
+  `contracts/kafka-event-contract.md`:
+  - Envelope: `event_type`, `event_id`, `schema_version`, `produced_at`, `repo_id`, `payload`.
+  - `event_type` ∈ {`commit`, `file_change`}; `schema_version = 1`.
+  - Key = `repo_id`; 1 partition cho môi trường dev.
+  - `event_id` deterministic: `commit` = `sha256(repo_id + ":" + commit_hash + ":commit")`;
+    `file_change` = `sha256(repo_id + ":" + commit_hash + ":" + file_path)`.
+  - Không thêm `source`/`ingest_run_id` trong phạm vi hiện tại.
+- **Nguồn:** người dùng duyệt lựa chọn "Chốt GAP nhanh + làm CH-01" ngày 2026-12-09
+  theo đề xuất trong báo cáo kiểm tra Task Pack.
+- **Ảnh hưởng:** KFK-01, STR-01; `kafka-event-contract.md` chuyển từ PROPOSED sang CONFIRMED.
+- **Chưa xử lý:** thư viện Kafka client và label transport `is_bugfix` (GAP-06) vẫn để task quyết.
+
+### DEC-18 — Metric edge semantics
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** chốt các edge case metric theo hành vi hiện tại của `processing/`:
+  - **GAP-11:** `churn_rel = NULL` khi `loc_after_week_end` NULL, âm hoặc bằng 0; không thay bằng 0.
+  - **GAP-12:** `churn_count` = số commit duy nhất chạm file trong tuần sau khi dedupe
+    `(repo, commit_hash, file_path)` (tương đương count row sau dedupe).
+  - **GAP-13:** tuần không có churn dương giữ `n_files = 0`, `entropy_raw = NULL`,
+    `entropy_norm = NULL`; không tạo giá trị 0 giả.
+  - Không lọc hàng `churn_abs = 0` khỏi `file_week`.
+- **Nguồn:** người dùng duyệt lựa chọn "Chốt GAP nhanh + làm CH-01" ngày 2026-12-09.
+- **Ảnh hưởng:** MET-01, ML-02; `metrics-contract.md`.
+- **Chưa xử lý:** `delete_ratio` (GAP-10) vẫn mở; cột giữ `NULL`.
+
+### DEC-19 — Model artifact store và `model_version`
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:**
+  - Artifact lưu ngoài ClickHouse, mặc định trên filesystem:
+    `data/models/<model_type>/<model_version>/` gồm `artifact.json` + `metadata.json`.
+  - `model_type` ∈ {`bugfix_logistic_tfidf`, `risk_logistic`}.
+  - `model_version` = `<model_type>-<YYYYMMDD>-<NNN>`, `NNN` tăng đơn điệu trong ngày,
+    duy nhất và bất biến; không ghi đè version đã tồn tại.
+  - `metadata.json` chứa tối thiểu: `model_type`, `model_version`, `trained_at`,
+    `feature_version`, `features`, `train_window`, `threshold`, `artifact_sha256`.
+  - Code dùng interface `ModelArtifactStore` với adapter filesystem; không hard-code đường dẫn.
+- **Nguồn:** người dùng duyệt lựa chọn "Chốt GAP nhanh + làm CH-01" ngày 2026-12-09.
+- **Ảnh hưởng:** ML-01, ML-03, ML-04; `model-contract.md`.
+- **Chưa xử lý:** percent-rank (GAP-16), label completeness (GAP-15) vẫn mở.
+
+### DEC-20 — `daily_activity` aggregate state
+
+- **Trạng thái:** CONFIRMED (chấp nhận non-blocking)
+- **Nội dung:** giữ DDL baseline `AggregateFunction(uniqExact, String)` cho
+  `daily_activity.commits`; đọc bằng `uniqExactMerge(commits)`; `added`/`deleted` đọc bằng
+  `sum(...)`. Không đổi sang `uniqExactState`/`uniq` khác trong phạm vi Task Pack.
+- **Nguồn:** người dùng duyệt lựa chọn "Chốt GAP nhanh + làm CH-01" ngày 2026-12-09;
+  GAP-23 mức NON_BLOCKING.
+- **Ảnh hưởng:** CH-01, SYNC-01; `clickhouse-schema-contract.md`.
+- **Ghi chú:** hành vi `REPLACE PARTITION` + MV trên ClickHouse 24.3 vẫn để Stage 3 kiểm chứng.
+
 ## 3. Quyết định bị thay thế
 
 | Quyết định | Nội dung cũ | Thay thế bởi | Lý do |
@@ -180,16 +237,11 @@
 
 | GAP | Nội dung | Đề xuất hiện tại | Trạng thái |
 |---|---|---|---|
-| GAP-05 | Kafka payload/key/envelope | Envelope + `event_type` + `schema_version=1`, key `repo_id` | PROPOSED |
 | GAP-06 | Label `is_bugfix` | Compacted topic / bảng CH / stream join | UNKNOWN |
 | GAP-10 | `delete_ratio` | Chưa chọn | UNKNOWN |
-| GAP-11 | `churn_rel` khi LOC=0 | Giữ NULL như code | PROPOSED |
-| GAP-12 | `churn_count` | Đếm row sau dedupe | PROPOSED |
-| GAP-13 | Tuần không churn | Giữ NULL | PROPOSED |
 | GAP-14 | `recent_bugfix_frequency` | Đếm commit sửa lỗi distinct | PROPOSED |
 | GAP-15 | Mẫu thiếu cửa sổ tương lai | Loại mẫu + cờ `label_complete` | PROPOSED |
 | GAP-16 | Percent-rank | `(rank-1)/(N-1)`, tie trung bình | PROPOSED |
-| GAP-17 | Artifact store | Filesystem + metadata JSON | PROPOSED |
 | GAP-18 | Watermark/late event | Chưa chọn | UNKNOWN |
 | GAP-19 | Whitespace/rename | Chưa chọn | UNKNOWN |
 | GAP-25 | Cách ING-02 tiêu thụ delta | Ghép bootstrap + delta trước LOC, dùng manifest `runs[]` | UNKNOWN |

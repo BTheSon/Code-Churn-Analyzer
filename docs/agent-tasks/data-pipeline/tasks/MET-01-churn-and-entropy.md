@@ -132,10 +132,12 @@ Tính `file_week_metrics` và `repo_week_entropy` từ `file_changes`, rồi:
 
 ## 13. GAPs and Open Decisions
 
+> Cập nhật 2026-12-09: **GAP-11/12/13 đã chốt bởi DEC-18**.
+
 - **GAP-10:** `delete_ratio` mẫu số — chưa chốt; output NULL nếu cần.
-- **GAP-11:** `churn_rel` khi `loc_after=0` — giữ NULL.
-- **GAP-12:** `churn_count` — giữ count row/commit.
-- **GAP-13:** tuần không churn — giữ NULL.
+- **GAP-11 (RESOLVED — DEC-18):** `churn_rel` NULL khi LOC NULL/âm/0.
+- **GAP-12 (RESOLVED — DEC-18):** `churn_count` = số commit duy nhất sau dedupe.
+- **GAP-13 (RESOLVED — DEC-18):** tuần không churn — giữ NULL.
 - **GAP-18:** late event/finalize — nếu chưa chốt, không finalize tuần.
 - **GAP-09:** mapping nullable — CH-01.
 

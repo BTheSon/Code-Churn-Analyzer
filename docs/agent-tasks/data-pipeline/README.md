@@ -120,15 +120,15 @@ Trạng thái tổng hợp nằm ở `STATUS.md`. Dùng các giá trị:
 |---|---|---|---|
 | `ING-01` | Repo config, clone/fetch mirror, trích xuất raw, incremental | — | — |
 | `ING-02` | Chuẩn hóa + làm sạch + LOC trong ingestion | ING-01 | GAP-19, GAP-25 |
-| `KFK-01` | Kafka event schema + producer hai loại event | ING-02 (contract) | GAP-05, GAP-06 |
+| `KFK-01` | Kafka event schema + producer hai loại event | ING-02 (contract) | — (GAP-06: label NULL) |
 | `STR-01` | Spark Structured Streaming ingest → `file_changes` | KFK-01, CH-01 | GAP-18, GAP-06 |
-| `CH-01` | ClickHouse DDL + shared sink library + ledger/staging | — | GAP-23 |
-| `SYNC-01` | Tool ẩn Parquet → ClickHouse | CH-01 | GAP-21, GAP-22 |
-| `MET-01` | Churn/Entropy metrics → sink/Parquet | STR-01, CH-01 | GAP-10..13 |
-| `ML-01` | Bugfix classifier + artifact | Model contract | GAP-06, GAP-17 |
-| `ML-02` | Risk dataset 5 features + label + percent rank | MET-01, ML-01 | GAP-14..16 |
-| `ML-03` | Logistic Regression training + artifact | ML-02 | GAP-17 |
-| `ML-04` | Risk inference + `file_week_risk` | ML-03, MET-01, CH-01 | GAP-16..18 |
+| `CH-01` | ClickHouse DDL + shared sink library + ledger/staging | — | — (GAP-23 non-blocking) |
+| `SYNC-01` | Tool ẩn Parquet → ClickHouse | CH-01 | CH-01 |
+| `MET-01` | Churn/Entropy metrics → sink/Parquet | STR-01, CH-01 | GAP-10, GAP-18 |
+| `ML-01` | Bugfix classifier + artifact | Model contract | GAP-06 |
+| `ML-02` | Risk dataset 5 features + label + percent rank | MET-01, ML-01 | GAP-06, GAP-14..16 |
+| `ML-03` | Logistic Regression training + artifact | ML-02 | GAP-14..16 |
+| `ML-04` | Risk inference + `file_week_risk` | ML-03, MET-01, CH-01 | GAP-16, GAP-18 |
 
 ## 5. Dependency graph
 
@@ -184,9 +184,9 @@ SYNC-01 ◄── Parquet có sẵn: data/cleaned, data/metrics, Big Data export
 
 ## 7. Trạng thái quyết định và GAP
 
-- Quyết định đã chốt: xem `03-decision-log.md` (DEC-01..DEC-16).
-- GAP blocking còn mở: `GAP-05`, `GAP-06`, `GAP-10`, `GAP-11`, `GAP-12`, `GAP-13`, `GAP-14`, `GAP-15`, `GAP-16`, `GAP-17`, `GAP-18`, `GAP-19`, `GAP-25`.
-- GAP đã xử lý: `GAP-01`, `GAP-02`, `GAP-03`, `GAP-04`, `GAP-07`, `GAP-08`, `GAP-09` (một phần), `GAP-20`, `GAP-21`, `GAP-22`.
+- Quyết định đã chốt: xem `03-decision-log.md` (DEC-01..DEC-20).
+- GAP blocking còn mở: `GAP-06`, `GAP-10`, `GAP-14`, `GAP-15`, `GAP-16`, `GAP-18`, `GAP-19`, `GAP-25`.
+- GAP đã xử lý: `GAP-01`, `GAP-02`, `GAP-03`, `GAP-04`, `GAP-05`, `GAP-07`, `GAP-08`, `GAP-09` (một phần), `GAP-11`, `GAP-12`, `GAP-13`, `GAP-17`, `GAP-20`, `GAP-21`, `GAP-22`, `GAP-23` (accepted non-blocking).
 
 Khi GAP blocking ảnh hưởng task:
 
@@ -237,7 +237,7 @@ Nếu câu trả lời là “không”, task phải bổ sung context hoặc th
 
 - Phiên bản: 1.1
 - Ngày tạo: 2026-12-04
-- Cập nhật: 2026-12-06 (GAP preflight bắt buộc, `STATUS.md`, handoff template).
+- Cập nhật: 2026-12-09 (chốt DEC-17..20: envelope Kafka, metric edge semantics, model artifact store, `daily_activity` state).
 - Trạng thái: sẵn sàng dùng cho các session triển khai.
 - Trạng thái task: xem `STATUS.md`.
 - Source code đã bắt đầu được triển khai bởi các task (xem `STATUS.md`); Task Pack không tự thay đổi source.

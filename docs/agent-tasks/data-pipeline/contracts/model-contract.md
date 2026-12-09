@@ -43,7 +43,8 @@
   - `feature_config`
   - `threshold`
 - Interface suy luận: `classify(commit_message) -> bool/probability`.
-- Nơi lưu artifact: GAP-17; ML-01 dùng interface `ModelArtifactStore`, adapter filesystem mặc định.
+- Nơi lưu artifact: **DEC-19** — filesystem `data/models/<model_type>/<model_version>/`
+  (`artifact.json` + `metadata.json`); dùng interface `ModelArtifactStore`, adapter filesystem mặc định.
 
 ### 2.5. Label transport
 
@@ -97,7 +98,7 @@ percent_rank(x) = (rank(x) - 1) / (N - 1)
 ```
 
 - Tính trong từng `repo_id`, từng feature.
-- GAP-16: tie policy, N=1, phân phối lúc inference chưa chốt.
+- GAP-16: tie policy, N=1, phân phối lúc inference vẫn chưa chốt.
 - Task dùng hàm `percent_rank` có test; policy cấu hình được, mặc định `PROPOSED` (average rank), ghi rõ.
 - Phải dùng cùng quy tắc ở training và inference.
 
@@ -149,8 +150,9 @@ feature_version, dataset_version
 }
 ```
 
-- `model_version` convention: GAP-17.
-- Artifact store ngoài ClickHouse.
+- `model_version` convention: **DEC-19** — `<model_type>-<YYYYMMDD>-<NNN>`, duy nhất và
+  bất biến; không ghi đè version đã tồn tại.
+- Artifact store ngoài ClickHouse (`data/models/...`).
 - Không lưu artifact trong `file_week_risk`.
 
 ### 4.4. Evaluation hooks
@@ -196,5 +198,5 @@ repo, week_start, file_path, risk_score, model_version, updated_at
 | GAP-14 | Recent bugfix count |
 | GAP-15 | Label completeness |
 | GAP-16 | Percent rank |
-| GAP-17 | Artifact/version |
+| GAP-17 | Artifact/version — **RESOLVED (DEC-19)** |
 | GAP-18 | Late event/scoring window |

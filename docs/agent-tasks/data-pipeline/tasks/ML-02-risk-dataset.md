@@ -137,6 +137,8 @@ feature_version, dataset_version
 
 ## 13. GAPs and Open Decisions
 
+> Cập nhật 2026-12-09: **GAP-11/12 đã chốt bởi DEC-18** (input feature NULL/count).
+
 - **GAP-14:** count recent bugfix.
 - **GAP-15:** incomplete label.
 - **GAP-16:** percent-rank tie/small N.

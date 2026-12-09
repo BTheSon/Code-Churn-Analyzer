@@ -148,8 +148,10 @@ Hiện chưa có code. Parser `commits` có `subject`/`body`; `file_changes` kh�
 
 ## 13. GAPs and Open Decisions
 
+> Cập nhật 2026-12-09: **GAP-17 đã chốt bởi DEC-19**.
+
 - **GAP-06 (BLOCKING):** label transport.
-- **GAP-17 (BLOCKING):** artifact store/version.
+- **GAP-17 (RESOLVED — DEC-19):** filesystem `data/models/...` + metadata JSON.
 - **GAP-05:** commit event schema.
 - **GAP-19:** message normalization phụ thuộc raw text; không xử lý path.
 

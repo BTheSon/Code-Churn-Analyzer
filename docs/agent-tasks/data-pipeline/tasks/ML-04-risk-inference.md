@@ -127,8 +127,10 @@ Hiện chưa có inference code/artifact.
 
 ## 13. GAPs and Open Decisions
 
+> Cập nhật 2026-12-09: **GAP-17 đã chốt bởi DEC-19**.
+
 - **GAP-16:** percent-rank inference.
-- **GAP-17:** artifact/version.
+- **GAP-17 (RESOLVED — DEC-19):** artifact/version.
 - **GAP-18:** scoring window.
 - **GAP-06:** label history.
 - **GAP-10..13:** feature null.

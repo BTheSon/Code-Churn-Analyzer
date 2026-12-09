@@ -133,7 +133,9 @@ Hiện chưa có training code/artifact.
 
 ## 13. GAPs and Open Decisions
 
-- **GAP-17 (BLOCKING):** artifact store/version.
+> Cập nhật 2026-12-09: **GAP-17 đã chốt bởi DEC-19**.
+
+- **GAP-17 (RESOLVED — DEC-19):** filesystem `data/models/...` + metadata JSON.
 - **GAP-16:** percent-rank policy.
 - **GAP-15:** label completeness.
 - **GAP-14:** recent bugfix count.

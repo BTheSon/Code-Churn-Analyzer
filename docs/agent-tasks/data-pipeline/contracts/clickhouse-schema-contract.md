@@ -101,7 +101,7 @@ ORDER BY (repo, week_start, file_path);
 ```
 
 - `risk_score` 0–1; không mặc định là xác suất đã hiệu chuẩn.
-- `model_version` do training sinh (GAP-17).
+- `model_version` do training sinh theo **DEC-19** (`<model_type>-<YYYYMMDD>-<NNN>`).
 
 ## 6. `repo_week_entropy`
 
@@ -147,7 +147,8 @@ ORDER BY (repo, day, author_email);
 - `commits` đọc bằng `uniqExactMerge(commits)`.
 - `added`/`deleted` đọc bằng `sum(added)`/`sum(deleted)`.
 - `author_name` chọn `max`; email là định danh.
-- DB-04 (GAP-23) vẫn mở về aggregate state; DDL hiện tại là baseline.
+- DB-04 (GAP-23): **DEC-20** giữ baseline `AggregateFunction(uniqExact, String)`,
+  đọc bằng `uniqExactMerge(commits)`; không đổi trong phạm vi Task Pack.
 
 ## 8. Materialized View
 

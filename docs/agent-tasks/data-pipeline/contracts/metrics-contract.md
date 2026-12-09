@@ -67,8 +67,8 @@ churn_rel(f,w) = churn_abs(f,w) / loc_after_week_end(f,w)
                  nếu loc_after_week_end = 0, NULL, hoặc < 0
 ```
 
-- Hành vi hiện tại của `processing/metrics.py` (`build_file_week`) là NULL.
-- GAP-11 chưa chốt có đổi thành 0 hay không. Task MET-01 giữ NULL và ghi rõ.
+- **DEC-18 (CONFIRMED):** giữ `NULL` khi `loc_after_week_end` NULL, âm hoặc bằng 0;
+  không thay bằng 0.
 
 ### 3.3. `delete_ratio`
 
@@ -79,8 +79,9 @@ churn_rel(f,w) = churn_abs(f,w) / loc_after_week_end(f,w)
 
 ### 3.4. `churn_count`
 
-- Hành vi hiện tại: `count(rows)` sau dedupe theo `(repo, week, file)`, tương đương số commit duy nhất chạm file.
-- GAP-12 chưa chốt “commit duy nhất” hay “số sự kiện”. Task MET-01 giữ hành vi hiện tại và ghi rõ.
+- **DEC-18 (CONFIRMED):** `churn_count` = số commit duy nhất chạm file trong tuần sau khi
+  dedupe `(repo, commit_hash, file_path)` (tương đương `count(rows)` sau dedupe);
+  không đếm số sự kiện Kafka.
 
 ### 3.5. `n_authors`
 
@@ -105,8 +106,8 @@ entropy_norm = NULL   nếu n = 0
 - `n_files` = số file dương.
 - `total_churn` = tổng churn dương; phải nhất quán `file_week`.
 - `entropy_contrib_i = -p_i * log2(p_i)`; NULL nếu không đóng góp/không xác định.
-- GAP-13 chưa chốt tuần không churn; hành vi hiện tại: `n_files=0`, `entropy_raw=NULL`, `entropy_norm=NULL`.
-- Không thay NULL bằng 0.
+- **DEC-18 (CONFIRMED):** tuần không churn giữ `n_files=0`, `entropy_raw=NULL`,
+  `entropy_norm=NULL`; không thay NULL bằng 0.
 
 ### 3.7. Tuần và thời gian
 
@@ -151,14 +152,14 @@ Xem `clickhouse-schema-contract.md`:
 
 | Case | Trạng thái | Hành vi hiện tại | Ghi chú |
 |---|---|---|---|
-| `loc_after = 0` | OPEN | `churn_rel = NULL` | GAP-11 |
-| `loc_after < 0` | Có | `loc_valid=false`, `churn_rel=NULL` | Giữ dữ liệu, cảnh báo |
-| `total_churn = 0` | OPEN | `entropy_norm=NULL` | GAP-13 |
-| `n_files = 0` | OPEN | `entropy_norm=NULL` | GAP-13 |
+| `loc_after = 0` | CONFIRMED | `churn_rel = NULL` | DEC-18 |
+| `loc_after < 0` | CONFIRMED | `loc_valid=false`, `churn_rel=NULL` | Giữ dữ liệu, cảnh báo |
+| `total_churn = 0` | CONFIRMED | `entropy_norm=NULL` | DEC-18 |
+| `n_files = 0` | CONFIRMED | `entropy_norm=NULL` | DEC-18 |
 | `n_files = 1` | CONFIRMED | `entropy_norm=0` | FR-08 |
-| `churn_abs = 0` | Có | Giữ hàng; không vào entropy | Không lọc |
+| `churn_abs = 0` | CONFIRMED | Giữ hàng; không vào entropy | Không lọc |
 | `delete_ratio` | OPEN | Chưa tính | GAP-10 |
-| `churn_count` | OPEN | Đếm row/commit | GAP-12 |
+| `churn_count` | CONFIRMED | Số commit duy nhất sau dedupe | DEC-18 |
 
 ## 9. Không thuộc contract
 
