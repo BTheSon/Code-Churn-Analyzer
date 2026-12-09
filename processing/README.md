@@ -1,13 +1,13 @@
-# Processing — Batch churn, entropy và benchmark
+# Processing — Batch churn/entropy, benchmark và Spark Structured Streaming
 
 `processing/` là tầng tính toán batch đặt sau `ingestion/`: đọc Parquet do parser tạo ra,
 tính `loc_after`, làm sạch dữ liệu, tính churn và entropy theo tuần, xuất báo cáo, kiểm chứng
 và chạy benchmark skew.
 
-Mã nguồn hiện tại **chỉ có entry point batch**. Không có job Structured Streaming, Kafka hay
-MLlib trong thư mục này; phần mô tả streaming/ML trong `README.md` ở thư mục gốc là định hướng
-kiến trúc, chưa được hiện thực trong `processing/`. Tài liệu này mô tả đúng những gì mã nguồn
-đang làm.
+Mã nguồn hiện có **entry point batch** (loc/cleaning/metrics/report) và **một job
+Structured Streaming** (STR-01: Kafka `commits.raw` → ClickHouse `file_changes`). Chưa có
+metrics/ML chạy streaming; các phần đó vẫn là batch. Tài liệu này mô tả đúng những gì mã
+nguồn đang làm.
 
 ---
 
@@ -51,6 +51,16 @@ data/parquet/                                  # output của ingestion/scripts/
                                     └── processing.verify_metrics ─► data/metrics/_meta/verify_<repo>.json
 ```
 
+Nhánh streaming (STR-01) chạy song song với batch:
+
+```text
+Kafka commits.raw
+      │  Spark Structured Streaming (processing.streaming)
+      ├── validate envelope/payload
+      ├── record lỗi ──► data/streaming_quarantine/batch_id=<id>/
+      └── file_change ──► ClickHouse file_changes (storage.clickhouse.sink, append_new)
+```
+
 Hai nhánh kiểm tra/đo lường chạy độc lập, không sửa dữ liệu chính thức:
 
 ```text
@@ -71,6 +81,7 @@ processing.benchmark_layout ──► data/metrics/_benchmark_layout/ + JSON tro
 | 6 | `processing.verify_metrics` (tùy chọn) | `data/cleaned`, `data/metrics` | `data/metrics/_meta` |
 | 7 | `processing.benchmark_skew` (tùy chọn) | `data/cleaned/file_changes` | `data/metrics/_benchmark` |
 | 8 | `processing.benchmark_layout` (tùy chọn) | `data/cleaned/file_changes` | `data/metrics/_benchmark_layout` + JSON |
+| 9 | `processing.streaming` (song song) | Kafka `commits.raw` | ClickHouse `file_changes` + quarantine |
 
 Bước 1–4 là pipeline chính. Bước 5–8 chỉ phục vụ kiểm chứng và báo cáo, có thể bỏ qua khi
 chỉ cần metric.
@@ -95,7 +106,14 @@ processing/
 ├── verify_loc.py              # [CLI] kiểm chứng chuỗi LOC
 ├── verify_metrics.py          # [CLI] kiểm chứng metrics bằng pandas/pyarrow
 ├── benchmark_skew.py          # [CLI] benchmark baseline/optimized/salted
-└── benchmark_layout.py        # [CLI] so sánh bố cục ghi Parquet
+├── benchmark_layout.py        # [CLI] so sánh bố cục ghi Parquet
+└── streaming/                 # [CLI] STR-01: Kafka -> ClickHouse file_changes
+    ├── config.py              # cấu hình Kafka/checkpoint/quarantine/trigger
+    ├── parse.py               # parse envelope -> file_changes/commits/invalid
+    ├── quarantine.py          # ghi record lỗi theo batch
+    ├── batch.py               # foreachBatch: validate -> sink
+    ├── job.py                 # dựng Kafka source + streaming query
+    └── cli.py                 # python -m processing.streaming
 ```
 
 Quy ước: `[CLI]` có hàm `main()` và khối `if __name__ == "__main__"`; `[thư viện]` chỉ cung
@@ -115,7 +133,8 @@ cấp hàm/constant để file khác import, không chạy trực tiếp.
 | RAM | 16 GB khuyến nghị | 16 GB |
 | Hệ điều hành | Windows, Linux, macOS | Windows |
 
-Spark chạy ở chế độ `local[*]`. Không cần cluster, Kafka hay ClickHouse.
+Spark chạy ở chế độ `local[*]`. Batch không cần cluster, Kafka hay ClickHouse; riêng
+`processing.streaming` cần Kafka + ClickHouse và connector Kafka (tự tải qua Maven).
 
 ### 3.2. Tạo môi trường ảo
 
@@ -946,7 +965,76 @@ Gợi ý thứ tự: chạy `benchmark_skew` trước `report_data` để báo c
 
 ---
 
-## 8. Kiểm thử
+## 8. Spark Structured Streaming (STR-01)
+
+`processing.streaming` đọc topic `commits.raw`, validate envelope/payload theo
+`contracts/kafka-event-contract.md`, dedupe và ghi `file_changes` vào ClickHouse qua
+`storage.clickhouse.sink` (mode `append_new`).
+
+### 8.1. Hành vi
+
+- Envelope: `event_type` ∈ {`commit`, `file_change`}, `schema_version=1`, `repo_id` bắt buộc.
+- Record lỗi (JSON hỏng, sai version/type, thiếu khóa, `file_path` rỗng, `committed_at` sai,
+  `added/deleted` NULL hoặc âm) được ghi vào
+  `data/streaming_quarantine/batch_id=<id>/` dạng JSON; không làm chết query.
+- `file_change` hợp lệ: dedupe theo `(repo, commit_hash, file_path)` trong micro-batch.
+- `commit` event: chỉ đếm/log; chưa dùng vì GAP-06 (label transport) chưa chốt.
+- Không dùng watermark, không finalize tuần (DEC-21). Event sửa cùng khóa không được cập nhật
+  bởi STR-01; scoped recompute/upsert xử lý sau.
+- `batch_id` ghi ledger: `spark:<query_name>:<batchId>`; scope theo các tháng có trong batch.
+- Sink lỗi → batch fail, checkpoint không tiến; Spark retry. Sink idempotent theo batch/khóa.
+- `committed_at` giữ chuỗi ISO-8601 UTC đến sink để tránh lệch múi giờ của Spark trên Windows.
+
+### 8.2. Cách chạy
+
+Chạy một lần rồi dừng (`availableNow`) — phù hợp kiểm thử/backfill nhỏ:
+
+```powershell
+.\processing\.venv\Scripts\python.exe -m processing.streaming --once
+```
+
+Chạy liên tục:
+
+```powershell
+.\processing\.venv\Scripts\python.exe -m processing.streaming --trigger-interval "10 seconds"
+```
+
+Lần đầu, Spark tự tải Kafka connector qua Maven (`spark.jars.packages`). Nếu đã cấu hình
+connector sẵn, dùng `--no-spark-packages`.
+
+### 8.3. Cấu hình
+
+| Biến/Tham số | Mặc định | Mô tả |
+|---|---|---|
+| `KAFKA_BOOTSTRAP_SERVERS` / `--bootstrap-servers` | `localhost:9092` | Broker |
+| `KAFKA_TOPIC` / `--topic` | `commits.raw` | Topic nguồn |
+| `STREAM_STARTING_OFFSETS` / `--starting-offsets` | `earliest` | `earliest`/`latest` |
+| `CHECKPOINT_DIR` / `--checkpoint-dir` | `data/checkpoints/streaming/file_changes` | Checkpoint |
+| `STREAM_QUARANTINE_DIR` / `--quarantine-dir` | `data/streaming_quarantine` | Record lỗi |
+| `STREAM_TRIGGER_INTERVAL` / `--trigger-interval` | `10 seconds` | Trigger processing-time |
+| `STREAM_QUERY_NAME` / `--query-name` | `file_changes_ingest` | Tên query + ledger prefix |
+| `STREAM_MAX_OFFSETS_PER_TRIGGER` / `--max-offsets-per-trigger` | — | Giới hạn offset/batch |
+| `STREAM_FAIL_ON_DATA_LOSS` / `--fail-on-data-loss` | `false` | Kafka `failOnDataLoss` |
+| `CLICKHOUSE_*` | `localhost:8123`, DB `default` | Client sink (HTTP) |
+| `--once` | tắt | Dùng `trigger(availableNow=True)` |
+| `--spark-packages` / `--no-spark-packages` | connector theo `pyspark.__version__` | Tải/bỏ tải connector |
+
+Exit code: `0` dừng bình thường, `1` lỗi runtime (Spark/Kafka/ClickHouse), `2` lỗi cấu hình/CLI.
+
+### 8.4. Kiểm thử streaming
+
+```powershell
+.\processing\.venv\Scripts\python.exe -m pytest tests\processing\test_streaming.py -q
+$env:STREAM_INTEGRATION="1"
+.\processing\.venv\Scripts\python.exe -m pytest tests\processing\test_streaming_integration.py -q
+```
+
+Test integration phải chạy **riêng** (không chung process với `test_streaming.py`) vì cần
+SparkSession có Kafka connector. Test tạo topic/database tạm và xóa sau khi chạy.
+
+---
+
+## 9. Kiểm thử
 
 Chạy test của processing:
 
@@ -977,18 +1065,23 @@ Bộ test hiện có:
 | `tests/processing/test_build_metrics.py` | Full build idempotent, scoped build |
 | `tests/processing/test_benchmark_skew.py` | Parse event log, salting gate |
 | `tests/processing/test_report_data.py` | Aggregate entropy/churn, xuất benchmark |
+| `tests/processing/test_streaming.py` | Parse/validate/dedupe event, foreachBatch + quarantine |
+| `tests/processing/test_streaming_integration.py` | Kafka → Spark → sink giả/ClickHouse (gate env) |
 | `tests/integration/test_metrics_sqlite.py` | So sánh Spark với pandas trên `sqlite_sqlite` |
 
-Tại thời điểm báo cáo gần nhất: **31 test processing pass** (30 unit + 1 integration),
-integration tự skip nếu thiếu `data/cleaned/file_changes/repo=sqlite_sqlite` hoặc
-`data/metrics/file_week`. Chạy `pytest` toàn repo sẽ gồm thêm 3 test của
-`tests/test_numstat_parser.py` (thuộc ingestion).
+Kết quả đã chạy sau STR-01:
+
+- `tests/processing/test_streaming.py` → **11 passed**.
+- `tests/processing/test_streaming_integration.py` với `STREAM_INTEGRATION=1` → **2 passed**
+  (Kafka → Spark → sink giả + Kafka → Spark → ClickHouse thật).
+- Bộ processing cũ (metrics/entropy/cleaning/loc/build_metrics/benchmark/report) chưa chạy lại
+  toàn bộ trong cùng lần; `tests/integration/test_metrics_sqlite.py` vẫn tự skip nếu thiếu dữ liệu.
 
 ---
 
-## 9. Ghi chú vận hành
+## 10. Ghi chú vận hành
 
-### 9.1. Chạy lại an toàn
+### 10.1. Chạy lại an toàn
 
 | Bước | Cơ chế |
 |---|---|
@@ -999,7 +1092,7 @@ integration tự skip nếu thiếu `data/cleaned/file_changes/repo=sqlite_sqlit
 | `report_data` | Ghi đè file CSV/JSON trong `data/reports` |
 | `verify_*` | Chỉ ghi file JSON trong `_meta`, không sửa dữ liệu chính |
 
-### 9.2. Dung lượng và bộ nhớ
+### 10.2. Dung lượng và bộ nhớ
 
 - `loc` mặc định yêu cầu còn ít nhất **8 GB** trống; `build_metrics` yêu cầu **5 GB**.
   Dùng `--min-free-gb` để hạ ngưỡng khi cần, nhưng phải theo dõi dung lượng thật.
@@ -1009,14 +1102,14 @@ integration tự skip nếu thiếu `data/cleaned/file_changes/repo=sqlite_sqlit
 - `benchmark_skew` chạy nhiều SparkSession tuần tự; không chạy song song với job build chính
   trên cùng máy nếu muốn số đo ổn định.
 
-### 9.3. Tuần và múi giờ
+### 10.3. Tuần và múi giờ
 
 - `week_start` là thứ Hai theo lịch ISO, tính theo UTC.
 - `build_metrics` và `benchmark_skew` **từ chối** ngày không phải thứ Hai.
 - `cleaning` suy ra tuần từ `author_date`; không nhận tham số tuần.
 - `benchmark_layout` không validate thứ Hai, nhưng nên truyền thứ Hai để nhất quán.
 
-### 9.4. Salting
+### 10.4. Salting
 
 Mặc định `salt_buckets = 0`. Chỉ bật khi benchmark chứng minh có skew thật:
 
@@ -1027,14 +1120,14 @@ Mặc định `salt_buckets = 0`. Chỉ bật khi benchmark chứng minh có ske
 Nếu chỉ muốn thử nghiệm, chạy `build_metrics --salt-buckets 4` trên một repo nhỏ trước; kết quả
 entropy vẫn đúng vì churn được cộng dồn theo salt trước khi tính.
 
-### 9.5. Windows
+### 10.5. Windows
 
 - Dùng đường dẫn POSIX khi đọc/ghi trong code; các script đã xử lý bằng `as_posix()`.
 - Console được cấu hình UTF-8 để log tiếng Việt không lỗi.
 - Nếu gặp lỗi `java.io.tmpdir` hoặc khóa file, kiểm tra `data/_spark_tmp` và
   `data/_spark_warehouse`; có thể xóa khi không có job chạy.
 
-### 9.6. Exit code
+### 10.6. Exit code
 
 - `verify_metrics` trả `1` khi có mismatch.
 - Các CLI còn lại ném exception và trả exit code khác 0 khi lỗi dữ liệu/IO.
@@ -1043,7 +1136,7 @@ entropy vẫn đúng vì churn được cộng dồn theo salt trước khi tín
 
 ---
 
-## 10. Lỗi thường gặp
+## 11. Lỗi thường gặp
 
 | Triệu chứng | Nguyên nhân | Cách xử lý |
 |---|---|---|
@@ -1061,19 +1154,21 @@ entropy vẫn đúng vì churn được cộng dồn theo salt trước khi tín
 
 ---
 
-## 11. Phạm vi không thuộc module
+## 12. Phạm vi không thuộc module
 
 Các việc sau **không** do `processing/` đảm nhiệm:
 
 - Clone/fetch repo, chạy `git log`, parse raw log → thuộc `ingestion/`.
-- Gửi/nhận Kafka, xử lý streaming, watermark, checkpoint → chưa có trong mã nguồn hiện tại.
-- Ghi ClickHouse, định nghĩa schema/bảng → thuộc `storage/`.
+- Producer Kafka → thuộc `ingestion/kafka_producer` (KFK-01). Consumer streaming nằm ở
+  `processing.streaming`; watermark/finalize tuần cho metrics chưa có (GAP-18 áp dụng cho MET-01).
+- Định nghĩa schema/bảng và ghi ClickHouse trực tiếp → thuộc `storage/`; `processing.streaming`
+  chỉ gọi `storage.clickhouse.sink`.
 - Huấn luyện mô hình, tính điểm rủi ro → chưa có entry point trong `processing/`.
 - API và giao diện → thuộc `api/` và `frontend/`.
 
 ---
 
-## 12. Tài liệu liên quan
+## 13. Tài liệu liên quan
 
 - `ingestion/README.md` — kiến trúc parser và hợp đồng dữ liệu đầu vào.
 - `docs/report/2026-12-02_2330_metrics_entropy_skew.md` — báo cáo kết quả build, kiểm chứng
@@ -1081,3 +1176,6 @@ Các việc sau **không** do `processing/` đảm nhiệm:
 - `README.md` — kiến trúc tổng thể dự án.
 - `config/cleaning_rules.yaml` — quy tắc lọc dữ liệu.
 - `config/repos.yaml` — danh sách repo và đường dẫn local dùng cho `verify_loc --git-sample`.
+- `docs/agent-tasks/data-pipeline/contracts/kafka-event-contract.md` — envelope hai loại event.
+- `docs/agent-tasks/data-pipeline/contracts/clickhouse-sink-contract.md` — sink idempotent.
+- `storage/clickhouse/README.md` — DDL, sink, ledger/staging.

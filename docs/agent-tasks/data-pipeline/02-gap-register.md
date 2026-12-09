@@ -48,7 +48,7 @@ GAP `BLOCKING` phải có quyết định hoặc task chỉ được `PARTIALLY_
 | GAP-14 | Cách đếm `recent_bugfix_frequency` | `giá trị cần tính.md` §12 | ML-02 | BLOCKING | Số commit sửa lỗi khác nhau hay số lần tệp bị chạm? | Feature window/tính theo contract |
 | GAP-15 | Mẫu thiếu cửa sổ tương lai 4 tuần | `giá trị cần tính.md` §13 | ML-02 | BLOCKING | Loại mẫu hay gán nhãn 0? | Có cờ `label_complete` |
 | GAP-16 | Percent-rank tie/repo nhỏ/inference | `giá trị cần tính.md` §14 | ML-02, ML-04 | BLOCKING | `(rank-1)/(N-1)`, average/max rank? N=1? Phân phối lúc inference? | Hàm percent-rank có test |
-| GAP-18 | Late event/watermark/đóng tuần | §2.3.2; `ghi_chu_ky_thuat.md` §2 | STR-01, MET-01 | BLOCKING | Watermark bao lâu? Mở lại tuần thế nào? | Ingest + dedupe; chưa finalize |
+| GAP-18 | Late event/watermark/đóng tuần | §2.3.2; `ghi_chu_ky_thuat.md` §2 | MET-01 (STR-01 đã xử lý bởi DEC-21) | BLOCKING cho MET-01 | Watermark bao lâu? Mở lại tuần thế nào? | STR-01 ingest + dedupe, không watermark |
 | GAP-19 | Whitespace-only và rename | FR-04; `cleaning.py`; `extractor.py` | ING-02 | BLOCKING | Cách phát hiện whitespace? Gộp rename theo path nào? | Các filter hiện có |
 | GAP-24 | Spark runtime/compose | `deploy/docker-compose.yml` | Stage 3 | DEFERRED | Spark local hay container? | Chạy local theo `processing/spark.py` |
 | GAP-25 | Cách tiêu thụ delta incremental | DEC-15; parser checkpoint; ING-02 §11 | ING-02 | BLOCKING | ING-02 tự ghép bootstrap Parquet + delta raw, hay parse delta với checkpoint/output root riêng rồi merge dataset? | ING-01 đã phát delta + manifest `runs[]` đúng format; ING-02 đọc `extractor.state.json` |
@@ -108,7 +108,10 @@ code dùng interface `ModelArtifactStore` với adapter filesystem. Không lưu 
 
 **Bằng chứng:** Thiết kế §2.3.2; `ghi_chu_ky_thuat.md` §2.1–2.2.
 
-**Nguyên tắc:** STR-01 triển khai ingest + dedupe + ghi `file_changes`; phần đóng tuần/finalize metrics chờ chốt. Không tự chọn watermark.
+**Đã chốt cho STR-01 (DEC-21, 2026-12-09):** không watermark, không finalize tuần;
+dedupe theo khóa + sink `append_new`; late/correction xử lý bằng scoped recompute/upsert sau.
+
+**Còn mở:** chính sách watermark/finalize/replay của MET-01 (và các job aggregate).
 
 ### GAP-19 — Whitespace/rename
 

@@ -225,6 +225,23 @@
 - **Ảnh hưởng:** CH-01, SYNC-01; `clickhouse-schema-contract.md`.
 - **Ghi chú:** hành vi `REPLACE PARTITION` + MV trên ClickHouse 24.3 vẫn để Stage 3 kiểm chứng.
 
+### DEC-21 — Late event/watermark trong STR-01
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** trong phạm vi STR-01:
+  - Không dùng watermark và không finalize tuần.
+  - Dedupe trong micro-batch theo khóa `(repo_id, commit_hash, file_path)`;
+    ghi `file_changes` bằng sink mode `append_new` (anti-join chống trùng cross-batch).
+  - Event trễ có khóa mới vẫn được ghi bình thường; event sửa cùng khóa không được
+    cập nhật bởi STR-01.
+  - Correction/late-event theo event-time sẽ do bước scoped recompute/upsert về sau
+    xử lý; STR-01 không tự chọn watermark.
+- **Nguồn:** người dùng chọn "Không watermark; dedupe theo key, late xử lý sau"
+  ngày 2026-12-09.
+- **Ảnh hưởng:** STR-01; `clickhouse-sink-contract` (dùng `append_new`).
+- **GAP-18:** phần STR-01 được xem là resolved; phần finalize metrics/replay vẫn mở
+  cho MET-01 và cần quyết định riêng.
+
 ## 3. Quyết định bị thay thế
 
 | Quyết định | Nội dung cũ | Thay thế bởi | Lý do |
@@ -242,7 +259,7 @@
 | GAP-14 | `recent_bugfix_frequency` | Đếm commit sửa lỗi distinct | PROPOSED |
 | GAP-15 | Mẫu thiếu cửa sổ tương lai | Loại mẫu + cờ `label_complete` | PROPOSED |
 | GAP-16 | Percent-rank | `(rank-1)/(N-1)`, tie trung bình | PROPOSED |
-| GAP-18 | Watermark/late event | Chưa chọn | UNKNOWN |
+| GAP-18 | Watermark/late event | STR-01: không watermark (DEC-21); MET-01 finalize chưa chọn | PARTIAL |
 | GAP-19 | Whitespace/rename | Chưa chọn | UNKNOWN |
 | GAP-25 | Cách ING-02 tiêu thụ delta | Ghép bootstrap + delta trước LOC, dùng manifest `runs[]` | UNKNOWN |
 

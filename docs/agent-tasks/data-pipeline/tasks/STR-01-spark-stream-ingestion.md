@@ -182,3 +182,111 @@ Task này là consumer đầu tiên; các metric/ML job đọc `file_changes` ho
 ## 17. Context for a Fresh Coding Session
 
 Bạn đang viết Spark Structured Streaming consumer đầu tiên. Đọc `contracts/kafka-event-contract.md`, `contracts/clickhouse-sink-contract.md`, `contracts/clickhouse-schema-contract.md`, `processing/spark.py`. Mục tiêu là parse/validate/dedupe và ghi `file_changes` qua sink. Không tính metrics/ML. Watermark/label chưa chốt: không tự chọn; ghi `is_bugfix=NULL` nếu chưa có.
+
+---
+
+## 18. Handoff — STR-01 (2026-12-09)
+
+**Outcome:** `COMPLETED` — streaming job đọc `commits.raw`, validate/dedupe và ghi
+`file_changes` qua sink; unit test + integration Kafka/ClickHouse đều pass.
+
+### GAP preflight (DEC-16)
+
+| GAP | Trạng thái | Ảnh hưởng AC | Blocking? | Cần quyết định | Phần độc lập |
+|---|---|---|---|---|---|
+| GAP-18 | RESOLVED cho STR-01 (DEC-21) | watermark/finalize | Không | MET-01 finalize vẫn mở | Ingest + dedupe, không watermark |
+| GAP-06 | OPEN | label `is_bugfix` | Không | Transport label thuộc ML-02 | Ghi `is_bugfix=NULL`; commit event chỉ đếm/log |
+| GAP-05 | RESOLVED (DEC-17) | envelope | Không | — | Parse theo contract |
+| GAP-10..13/17 | Không áp dụng | metrics/model | Không | — | STR-01 không tính metric/score |
+
+Kết luận: không còn GAP blocking cho STR-01.
+
+### File thay đổi
+
+- `processing/streaming/` (mới):
+  - `schema.py` — StructType envelope/payload, danh sách cột `file_changes`.
+  - `parse.py` — parse/validate, tách `file_changes`, `commits`, `invalid` + `reason`.
+  - `quarantine.py` — ghi record lỗi theo `batch_id`, overwrite khi retry.
+  - `batch.py` — `apply_batch`: quarantine → sink `append_new` → ledger commit.
+  - `job.py` — Kafka source + `foreachBatch`, checkpoint, trigger.
+  - `config.py` — `StreamingConfig` từ env/CLI.
+  - `cli.py`, `__main__.py`, `__init__.py`.
+- `processing/README.md` — mục 8 (STR-01), cập nhật cấu trúc/luồng/kiểm thử/phạm vi.
+- `tests/processing/test_streaming.py` — 11 unit test.
+- `tests/processing/test_streaming_integration.py` — 2 integration test (gate `STREAM_INTEGRATION=1`).
+- Task Pack: DEC-21, GAP Register, `STATUS.md`.
+
+### CLI và cấu hình
+
+```powershell
+# Một lần (availableNow)
+.\processing\.venv\Scripts\python.exe -m processing.streaming --once
+
+# Liên tục
+.\processing\.venv\Scripts\python.exe -m processing.streaming --trigger-interval "10 seconds"
+```
+
+- Env: `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_TOPIC`, `STREAM_STARTING_OFFSETS`,
+  `CHECKPOINT_DIR` (mặc định `data/checkpoints/streaming/file_changes`),
+  `STREAM_QUARANTINE_DIR` (mặc định `data/streaming_quarantine`),
+  `STREAM_TRIGGER_INTERVAL`, `STREAM_QUERY_NAME`, `STREAM_MAX_OFFSETS_PER_TRIGGER`,
+  `STREAM_FAIL_ON_DATA_LOSS`, `CLICKHOUSE_*`.
+- CLI: `--once`, `--bootstrap-servers`, `--topic`, `--starting-offsets`,
+  `--checkpoint-dir`, `--quarantine-dir`, `--trigger-interval`, `--query-name`,
+  `--max-offsets-per-trigger`, `--fail-on-data-loss`, `--driver-memory`,
+  `--shuffle-partitions`, `--spark-packages`, `--no-spark-packages`, `--log-level`.
+- Exit: `0` dừng bình thường, `1` lỗi runtime, `2` config/CLI.
+
+### Hành vi
+
+- Kafka connector mặc định `org.apache.spark:spark-sql-kafka-0-10_2.13:<pyspark.version>`
+  được tải qua Maven (`spark.jars.packages`); đã kiểm chứng với `4.2.0`.
+- Envelope: `event_type` ∈ {`commit`,`file_change`}, `schema_version=1`, `repo_id` bắt buộc.
+- Quarantine JSON (`data/streaming_quarantine/batch_id=<id>/`) với `reason`:
+  `json_invalid`, `schema_version_unsupported`, `event_type_unknown`, `missing_repo_id`,
+  `missing_commit_hash`, `missing_file_path`, `invalid_committed_at`,
+  `binary_or_missing_lines`, `negative_lines`.
+- `file_change` hợp lệ dedupe theo `(repo, commit_hash, file_path)` trong micro-batch.
+- `commit` event: chỉ đếm/log; không lưu (GAP-06).
+- Sink: `ClickHouseSink.begin_batch(batch_id="spark:<query_name>:<batchId>",
+  source="spark_stream", scope={"months": [...]}, mode="append_new")`; commit sau khi ghi.
+- Không watermark, không finalize tuần (DEC-21); correction cùng khóa do scoped recompute/upsert sau.
+- `committed_at` giữ chuỗi ISO-8601 UTC đến sink để tránh lệch timezone của
+  `to_timestamp` trên Windows; ClickHouse lưu UTC đúng (đã kiểm chứng).
+- Sink lỗi → batch fail, checkpoint không tiến; retry an toàn nhờ ledger/idempotent sink.
+
+### Kiểm chứng đã chạy
+
+- `pytest tests/processing/test_streaming.py -q` → **11 passed** (Spark local).
+- `pytest tests/processing/test_streaming_integration.py -q` với `STREAM_INTEGRATION=1`
+  → **2 passed**:
+  - Kafka → Spark → sink giả: 2 file-change, 1 commit, quarantine record lỗi, scope tháng;
+  - Kafka → Spark → **ClickHouse thật** (DB tạm): `file_changes` = 2 dòng,
+    `committed_at = 2026-01-05 10:00:00` (UTC đúng), `daily_activity` commit = 1.
+- CLI smoke `python -m processing.streaming --once` trên topic rỗng → exit `0`,
+  query `file_changes_ingest` start/stop bình thường.
+- Topic/database tạm bị xóa sau test; không ghi vào `commits.raw`.
+
+### Chưa chạy
+
+- Toàn bộ `tests/processing` trong một lần (mới chạy streaming + integration).
+- Soak test/throughput với topic lớn.
+- CLI ghi vào `default` DB đang có DDL cũ (xem cảnh báo CH-01); cần recreate DB trước khi chạy thật.
+
+### Deviations / lưu ý
+
+- Code đặt trong `processing/streaming/` (thay vì thư mục mới) vì dùng `processing.spark`
+  và trực tiếp gọi sink; module boundary `processing` được mở rộng có ghi trong README.
+- Bảng ClickHouse `file_changes` không có `loc_confident`; trường này bị bỏ khi ghi
+  (theo `clickhouse-schema-contract`).
+- Sink nhận DataFrame qua `toLocalIterator` và materialize trên driver; micro-batch lớn
+  sẽ tốn RAM driver. Chưa tối ưu bulk insert ở Stage 3.
+- Spark trên Windows có cảnh báo xóa `data/_spark_tmp/...` khi shutdown (file lock);
+  không ảnh hưởng exit code/kết quả.
+
+### Handoff cho task sau
+
+- `MET-01`: đọc `file_changes` từ ClickHouse; tuần bị ảnh hưởng có thể recompute scoped.
+  Late event/correction: dùng `upsert_partition`/recompute, không dựa vào STR-01.
+- `ML-02`: cần label `is_bugfix`; hiện STR-01 ghi `NULL` và bỏ commit event (GAP-06).
+- `SYNC-01`: có thể chạy song song; sink serialize theo scope (DEC-14).
