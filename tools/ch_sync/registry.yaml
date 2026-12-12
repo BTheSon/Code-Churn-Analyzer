@@ -1,0 +1,91 @@
+# Registry Parquet -> ClickHouse của tools/ch_sync (SYNC-01).
+# Nguồn: docs/agent-tasks/data-pipeline/contracts/parquet-sync-contract.md §4.
+#
+# Quy tắc:
+# - "required: true" thiếu trong Parquet -> fail batch.
+# - Cột không bắt buộc thiếu -> ghi NULL (hoặc "default" nếu khai báo).
+# - Cột lạ trong Parquet -> bỏ qua + cảnh báo.
+# - "source" cho phép đổi tên cột nguồn (author_date -> committed_at).
+# - "repo"/"week_start" có thể lấy từ partition Hive trong đường dẫn Parquet.
+# - Thay đổi registry phải tăng "version" và ghi Handoff.
+version: 1
+
+# Dataset logic dùng cho `--dataset`; giá trị là danh sách logical_table.
+datasets:
+  cleaned: [file_changes]
+  metrics: [file_week_metrics, repo_week_entropy]
+  risk: [file_week_risk]
+
+tables:
+  file_changes:
+    target: file_changes
+    path: data/cleaned/file_changes
+    key: [repo, commit_hash, file_path]
+    modes: [append_new, upsert_partition, replace_scope]
+    default_mode: append_new
+    date_column: committed_at
+    columns:
+      repo: {type: String, required: true}
+      commit_hash: {type: String, required: true}
+      file_path: {type: String, required: true}
+      committed_at: {type: TimestampUTC, required: true, source: author_date}
+      author_name: {type: String, required: true}
+      author_email: {type: String, required: true}
+      added_lines: {type: UInt64, required: true}
+      deleted_lines: {type: UInt64, required: true}
+      loc_after: {type: Nullable(Int64), required: false}
+      is_bugfix: {type: Nullable(Bool), required: false}
+      churn_type: {type: String, required: false, default: ""}
+      schema_version: {type: UInt32, required: false, default: 1}
+      updated_at: {type: TimestampUTC, required: true}
+
+  file_week_metrics:
+    target: file_week_metrics
+    path: data/metrics/file_week
+    key: [repo, week_start, file_path]
+    modes: [replace_scope]
+    default_mode: replace_scope
+    date_column: week_start
+    columns:
+      repo: {type: String, required: true}
+      week_start: {type: Date, required: true}
+      file_path: {type: String, required: true}
+      churn_abs: {type: Float64, required: true}
+      churn_rel: {type: Nullable(Float64), required: false}
+      delete_ratio: {type: Nullable(Float64), required: false}
+      churn_count: {type: UInt32, required: true}
+      n_authors: {type: UInt32, required: true}
+      entropy_contrib: {type: Nullable(Float64), required: false}
+      updated_at: {type: TimestampUTC, required: true}
+
+  repo_week_entropy:
+    target: repo_week_entropy
+    path: data/metrics/repo_week_entropy
+    key: [repo, week_start]
+    modes: [replace_scope]
+    default_mode: replace_scope
+    date_column: week_start
+    columns:
+      repo: {type: String, required: true}
+      week_start: {type: Date, required: true}
+      n_files: {type: UInt32, required: true}
+      total_churn: {type: Float64, required: true}
+      entropy_raw: {type: Nullable(Float64), required: false}
+      entropy_norm: {type: Nullable(Float64), required: false}
+      updated_at: {type: TimestampUTC, required: true}
+
+  # Risk Parquet do ML-04 quy định; entry sẵn để dùng khi có dữ liệu.
+  file_week_risk:
+    target: file_week_risk
+    path: data/metrics/file_week_risk
+    key: [repo, week_start, file_path]
+    modes: [replace_scope]
+    default_mode: replace_scope
+    date_column: week_start
+    columns:
+      repo: {type: String, required: true}
+      week_start: {type: Date, required: true}
+      file_path: {type: String, required: true}
+      risk_score: {type: Float64, required: true}
+      model_version: {type: String, required: true}
+      updated_at: {type: TimestampUTC, required: true}

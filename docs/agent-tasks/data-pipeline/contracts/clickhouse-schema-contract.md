@@ -78,7 +78,8 @@ PARTITION BY toYYYYMM(week_start)
 ORDER BY (repo, week_start, file_path);
 ```
 
-- `delete_ratio` nullable vì GAP-10 chưa chốt; loader ghi NULL nếu thiếu.
+- `delete_ratio` nullable theo DEC-22 (NULL khi `churn_abs=0`) và để tương thích
+  Parquet legacy thiếu cột; loader ghi NULL nếu thiếu.
 - `churn_rel` nullable vì GAP-11.
 - `entropy_contrib` nullable khi không đóng góp/không xác định.
 - `churn_count`/`n_authors` non-null.

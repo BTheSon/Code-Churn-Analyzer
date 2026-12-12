@@ -67,6 +67,8 @@ FILE_WEEK_COLUMNS = [
 
 REPO_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 
+UNIT_TOLERANCE = 1e-9
+
 
 class MetricsValidationError(ValueError):
     """Dữ liệu đầu vào không thỏa quy ước churn."""
@@ -278,6 +280,71 @@ def build_file_week(df: DataFrame) -> DataFrame:
     )
     result = result.withColumn("updated_at", F.current_timestamp())
     return result.select(*FILE_WEEK_BASE_COLUMNS)
+
+
+def attach_delete_ratio(
+    file_week: DataFrame, file_changes: DataFrame
+) -> DataFrame:
+    """Gắn `delete_ratio = sum(deleted_lines) / churn_abs` (DEC-22).
+
+    `file_changes` phải là cùng tập đã dedupe dùng để dựng `file_week`.
+    Giá trị NULL khi `churn_abs = 0` hoặc không xác định; không thay bằng 0.
+    Không thêm cột tổng `deleted_lines` vào output.
+    """
+    deleted = file_changes.groupBy("repo", "week_start", "file_path").agg(
+        F.sum(F.coalesce(F.col("deleted_lines"), F.lit(0)))
+        .cast("long")
+        .alias("_deleted_lines")
+    )
+    joined = file_week.join(
+        deleted, on=["repo", "week_start", "file_path"], how="left"
+    )
+    valid = (
+        F.col("churn_abs").isNotNull()
+        & (F.col("churn_abs") > 0)
+        & F.col("_deleted_lines").isNotNull()
+    )
+    ratio = F.when(
+        valid,
+        F.col("_deleted_lines").cast("double")
+        / F.col("churn_abs").cast("double"),
+    )
+    return joined.withColumn("delete_ratio", ratio).drop("_deleted_lines")
+
+
+def collect_delete_ratio_quality(df: DataFrame) -> dict[str, int | float]:
+    """Đếm NULL và kiểm tra miền [0,1] của `delete_ratio` (DEC-22)."""
+
+    row = (
+        df.agg(
+            F.count(F.lit(1)).alias("rows"),
+            F.sum(
+                F.when(F.col("delete_ratio").isNull(), 1).otherwise(0)
+            ).alias("delete_ratio_null"),
+            F.min(F.col("delete_ratio")).alias("delete_ratio_min"),
+            F.max(F.col("delete_ratio")).alias("delete_ratio_max"),
+        )
+        .first()
+        .asDict()
+    )
+    stats: dict[str, int | float] = {
+        "delete_ratio_rows": int(row["rows"] or 0),
+        "delete_ratio_null": int(row["delete_ratio_null"] or 0),
+    }
+    if row["delete_ratio_min"] is not None:
+        stats["delete_ratio_min"] = float(row["delete_ratio_min"])
+    if row["delete_ratio_max"] is not None:
+        stats["delete_ratio_max"] = float(row["delete_ratio_max"])
+
+    if stats.get("delete_ratio_min", 0.0) < -UNIT_TOLERANCE:
+        raise MetricsValidationError(
+            f"delete_ratio nhỏ hơn 0: {stats['delete_ratio_min']}"
+        )
+    if stats.get("delete_ratio_max", 0.0) > 1 + UNIT_TOLERANCE:
+        raise MetricsValidationError(
+            f"delete_ratio lớn hơn 1: {stats['delete_ratio_max']}"
+        )
+    return stats
 
 
 def assert_unique_file_week(df: DataFrame) -> None:

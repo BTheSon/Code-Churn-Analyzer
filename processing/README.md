@@ -916,6 +916,36 @@ môi trường chưa có.
 
 ---
 
+### 6.15. `metrics_job/` — runner MET-01
+
+Package `processing.metrics_job` nối các transform sẵn có vào pipeline đích:
+
+- `runner.py` — đọc `file_changes` từ ClickHouse (`FINAL`) hoặc `data/cleaned`;
+  dedupe/validate; `build_file_week` + `compute_entropy`; `attach_entropy_contrib`;
+  `attach_delete_ratio` (DEC-22); ghi `file_week_metrics`/`repo_week_entropy` qua
+  `storage.clickhouse.sink` mode `replace_scope` với scope `(repo, week_start)`;
+  xuất quality JSON/Parquet tùy chọn.
+- Không watermark, không finalize tuần (DEC-23); late event/correction xử lý bằng
+  recompute scope ở lần chạy sau.
+- `delete_ratio = sum(deleted_lines)/churn_abs`, NULL khi `churn_abs=0` (DEC-22).
+- `cli.py` — entry point `python -m processing.metrics_job`.
+
+```powershell
+# Đọc ClickHouse file_changes FINAL và ghi lại ClickHouse
+& $py -m processing.metrics_job --repo sqlite_sqlite \
+  --start-week 2026-01-05 --end-week 2026-01-26 \
+  --source-version 2026-12-11T00:00:00Z
+
+# Đọc Parquet, không ghi ClickHouse, xuất Parquet + quality JSON
+& $py -m processing.metrics_job --source parquet --repo sqlite_sqlite \
+  --no-clickhouse --output-parquet-root data/metrics \
+  --metadata-path data/metrics/_meta/met01.json
+```
+
+Exit code: `0` thành công; `1` lỗi dữ liệu/validation/ClickHouse; `2` tham số CLI sai.
+
+---
+
 ## 7. Quy trình chạy end-to-end
 
 Ví dụ cho một repo, chạy từ thư mục gốc:
@@ -1160,7 +1190,8 @@ Các việc sau **không** do `processing/` đảm nhiệm:
 
 - Clone/fetch repo, chạy `git log`, parse raw log → thuộc `ingestion/`.
 - Producer Kafka → thuộc `ingestion/kafka_producer` (KFK-01). Consumer streaming nằm ở
-  `processing.streaming`; watermark/finalize tuần cho metrics chưa có (GAP-18 áp dụng cho MET-01).
+  `processing.streaming`; watermark/finalize tuần cho metrics đã chốt **không dùng** (DEC-23);
+  late event xử lý bằng recompute scoped qua `processing.metrics_job`.
 - Định nghĩa schema/bảng và ghi ClickHouse trực tiếp → thuộc `storage/`; `processing.streaming`
   chỉ gọi `storage.clickhouse.sink`.
 - Huấn luyện mô hình, tính điểm rủi ro → chưa có entry point trong `processing/`.

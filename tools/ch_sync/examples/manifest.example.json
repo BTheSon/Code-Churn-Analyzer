@@ -1,0 +1,26 @@
+{
+  "batch_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "source": "parquet_sync",
+  "source_version": "2026-12-02T23:30:00Z",
+  "schema_version": 1,
+  "mode": "replace_scope",
+  "scope": {
+    "repos": ["sqlite_sqlite"],
+    "week_start_from": "2026-01-05",
+    "week_start_to": "2026-01-26"
+  },
+  "tables": [
+    {
+      "logical_table": "file_week_metrics",
+      "format": "parquet",
+      "path": "data/metrics/file_week",
+      "rows": 103
+    },
+    {
+      "logical_table": "repo_week_entropy",
+      "format": "parquet",
+      "path": "data/metrics/repo_week_entropy",
+      "rows": 3
+    }
+  ]
+}

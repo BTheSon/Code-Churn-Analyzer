@@ -38,17 +38,17 @@ GAP `BLOCKING` phải có quyết định hoặc task chỉ được `PARTIALLY_
 | GAP-13 | Tuần không churn/`total_churn = 0` | `entropy.py`; `ghi_chu_ky_thuat.md` §5.5 | **DEC-18**: giữ NULL, không thay 0 | MET-01 |
 | GAP-17 | Model artifact/version | `ghi_chu_ky_thuat.md` §5.4; DB-02 | **DEC-19**: filesystem `data/models/<model_type>/<model_version>/` + metadata JSON; `model_version=<model_type>-<YYYYMMDD>-<NNN>` | ML-01, ML-03, ML-04 |
 | GAP-23 | `daily_activity` aggregate state | DDD DB-04; `init.sql` | **DEC-20**: giữ `AggregateFunction(uniqExact, String)`, đọc `uniqExactMerge` | CH-01, SYNC-01 |
+| GAP-10 | Mẫu số `delete_ratio` | `giá trị cần tính.md` §2; DDD §9 | **DEC-22**: `sum(deleted)/churn_abs`, NULL khi churn_abs=0, miền 0–1 | MET-01 |
+| GAP-18 | Late event/watermark/đóng tuần | §2.3.2; `ghi_chu_ky_thuat.md` §2 | **DEC-21** (STR-01), **DEC-23** (MET-01): không watermark, recompute scoped | STR-01, MET-01 |
 
 ## 3. GAP còn mở
 
 | ID | Nội dung | Nguồn | Ảnh hưởng task | Mức độ | Câu hỏi cần chốt | Phần độc lập có thể làm |
 |---|---|---|---|---|---|---|
 | GAP-06 | Nơi lưu/vận chuyển label `is_bugfix` | Thiết kế không có bảng commits; hai event type | KFK-01, STR-01, ML-01, ML-02 | BLOCKING | Compacted topic `commit_labels`, bảng CH mới, hay stream-stream join? | Classifier training; STR-01 ghi `is_bugfix` NULL |
-| GAP-10 | Mẫu số `delete_ratio` | `giá trị cần tính.md` §2; DDD §9; `ghi_chu_ky_thuat.md` §5.5 | MET-01, ML-02 | BLOCKING | `deleted/LOC_after` hay `deleted/(added+deleted)`? Khi mẫu 0? | Churn/entropy; `delete_ratio` để NULL |
 | GAP-14 | Cách đếm `recent_bugfix_frequency` | `giá trị cần tính.md` §12 | ML-02 | BLOCKING | Số commit sửa lỗi khác nhau hay số lần tệp bị chạm? | Feature window/tính theo contract |
 | GAP-15 | Mẫu thiếu cửa sổ tương lai 4 tuần | `giá trị cần tính.md` §13 | ML-02 | BLOCKING | Loại mẫu hay gán nhãn 0? | Có cờ `label_complete` |
 | GAP-16 | Percent-rank tie/repo nhỏ/inference | `giá trị cần tính.md` §14 | ML-02, ML-04 | BLOCKING | `(rank-1)/(N-1)`, average/max rank? N=1? Phân phối lúc inference? | Hàm percent-rank có test |
-| GAP-18 | Late event/watermark/đóng tuần | §2.3.2; `ghi_chu_ky_thuat.md` §2 | MET-01 (STR-01 đã xử lý bởi DEC-21) | BLOCKING cho MET-01 | Watermark bao lâu? Mở lại tuần thế nào? | STR-01 ingest + dedupe, không watermark |
 | GAP-19 | Whitespace-only và rename | FR-04; `cleaning.py`; `extractor.py` | ING-02 | BLOCKING | Cách phát hiện whitespace? Gộp rename theo path nào? | Các filter hiện có |
 | GAP-24 | Spark runtime/compose | `deploy/docker-compose.yml` | Stage 3 | DEFERRED | Spark local hay container? | Chạy local theo `processing/spark.py` |
 | GAP-25 | Cách tiêu thụ delta incremental | DEC-15; parser checkpoint; ING-02 §11 | ING-02 | BLOCKING | ING-02 tự ghép bootstrap Parquet + delta raw, hay parse delta với checkpoint/output root riêng rồi merge dataset? | ING-01 đã phát delta + manifest `runs[]` đúng format; ING-02 đọc `extractor.state.json` |
@@ -86,7 +86,8 @@ GAP `BLOCKING` phải có quyết định hoặc task chỉ được `PARTIALLY_
 **Đã chốt (DEC-18, 2026-12-09):** GAP-11 (`churn_rel=NULL` khi LOC NULL/âm/0), GAP-12
 (`churn_count` = số commit duy nhất sau dedupe), GAP-13 (tuần không churn giữ NULL).
 
-**Còn mở:** **GAP-10** `delete_ratio` — chưa chọn mẫu số; cột giữ `NULL`.
+**Đã chốt GAP-10 (DEC-22, 2026-12-11):** `delete_ratio = sum(deleted_lines)/churn_abs`
+trên grain file-week; `NULL` khi `churn_abs=0`; miền 0–1.
 
 ### GAP-14..16 — Risk dataset/percent rank
 
@@ -111,7 +112,9 @@ code dùng interface `ModelArtifactStore` với adapter filesystem. Không lưu 
 **Đã chốt cho STR-01 (DEC-21, 2026-12-09):** không watermark, không finalize tuần;
 dedupe theo khóa + sink `append_new`; late/correction xử lý bằng scoped recompute/upsert sau.
 
-**Còn mở:** chính sách watermark/finalize/replay của MET-01 (và các job aggregate).
+**Đã chốt cho MET-01 (DEC-23, 2026-12-11):** không watermark, không finalize tuần;
+recompute theo scope `(repo, week_start)` bằng `replace_scope`; late event xử lý ở lần
+recompute sau. Không thêm cột trạng thái tuần.
 
 ### GAP-19 — Whitespace/rename
 

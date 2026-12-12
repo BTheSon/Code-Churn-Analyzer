@@ -194,9 +194,10 @@ repo, week_start, file_path, risk_score, model_version, updated_at
 | GAP | Ảnh hưởng |
 |---|---|
 | GAP-06 | Label transport |
-| GAP-10/11/12/13 | Feature input/null |
+| GAP-11/12/13 | Feature input/null |
+| GAP-10 | RESOLVED (DEC-22); `delete_ratio` không phải feature của model |
 | GAP-14 | Recent bugfix count |
 | GAP-15 | Label completeness |
 | GAP-16 | Percent rank |
 | GAP-17 | Artifact/version — **RESOLVED (DEC-19)** |
-| GAP-18 | Late event/scoring window |
+| GAP-18 | MET-01 RESOLVED (DEC-23); scoring window của ML-04 chưa chốt |

@@ -242,6 +242,34 @@
 - **GAP-18:** phần STR-01 được xem là resolved; phần finalize metrics/replay vẫn mở
   cho MET-01 và cần quyết định riêng.
 
+### DEC-22 — Mẫu số `delete_ratio`
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** `delete_ratio(f,w) = sum(deleted_lines) / churn_abs(f,w)` trên cùng grain
+  `(repo, week_start, file_path)`, sau dedupe `(repo, commit_hash, file_path)`.
+  - `churn_abs = sum(added_lines + deleted_lines)` (đã chốt).
+  - `delete_ratio = NULL` khi `churn_abs = 0` hoặc không xác định; không thay NULL bằng 0.
+  - Giá trị thuộc `[0, 1]`, đúng quy ước tỷ lệ của DDD §1.2/§1.7.
+  - Không lưu tổng `deleted_lines` như cột mới trong `file_week_metrics`; chỉ dùng
+    để tính `delete_ratio` ở bước transform.
+- **Nguồn:** người dùng chốt ngày 2026-12-11 (chọn phương án A).
+- **Ảnh hưởng:** MET-01 (`processing.metrics.attach_delete_ratio`),
+  `metrics-contract.md` §3.3; ML-02 không dùng `delete_ratio` làm feature.
+- **Thay thế:** đề xuất `deleted/loc_after` trong ghi chú cũ không được chọn vì có thể > 1.
+
+### DEC-23 — Late event/finalize tuần cho MET-01
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** trong phạm vi MET-01:
+  - Không watermark, không đánh dấu "tuần đã đóng".
+  - Recompute theo scope `(repo, week_start)` bằng sink mode `replace_scope`;
+    late event/correction được xử lý ở lần recompute kế tiếp.
+  - Không thêm cột trạng thái tuần; không tự chọn `--lookback-weeks`.
+  - Entropy tính lại theo tuần bị ảnh hưởng (mỗi tuần độc lập).
+- **Nguồn:** người dùng chốt ngày 2026-12-11 (chọn phương án A).
+- **Ảnh hưởng:** MET-01; `metrics-contract.md` §5; `clickhouse-sink-contract` (replace_scope).
+- **GAP-18:** phần MET-01 được xem là resolved; STR-01 đã resolved bởi DEC-21.
+
 ## 3. Quyết định bị thay thế
 
 | Quyết định | Nội dung cũ | Thay thế bởi | Lý do |
@@ -255,11 +283,9 @@
 | GAP | Nội dung | Đề xuất hiện tại | Trạng thái |
 |---|---|---|---|
 | GAP-06 | Label `is_bugfix` | Compacted topic / bảng CH / stream join | UNKNOWN |
-| GAP-10 | `delete_ratio` | Chưa chọn | UNKNOWN |
 | GAP-14 | `recent_bugfix_frequency` | Đếm commit sửa lỗi distinct | PROPOSED |
 | GAP-15 | Mẫu thiếu cửa sổ tương lai | Loại mẫu + cờ `label_complete` | PROPOSED |
 | GAP-16 | Percent-rank | `(rank-1)/(N-1)`, tie trung bình | PROPOSED |
-| GAP-18 | Watermark/late event | STR-01: không watermark (DEC-21); MET-01 finalize chưa chọn | PARTIAL |
 | GAP-19 | Whitespace/rename | Chưa chọn | UNKNOWN |
 | GAP-25 | Cách ING-02 tiêu thụ delta | Ghép bootstrap + delta trước LOC, dùng manifest `runs[]` | UNKNOWN |
 

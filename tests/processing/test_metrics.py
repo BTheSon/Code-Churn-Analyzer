@@ -17,7 +17,9 @@ from pyspark.sql.types import (
 
 from processing.metrics import (
     MetricsValidationError,
+    attach_delete_ratio,
     build_file_week,
+    collect_delete_ratio_quality,
     deduplicate_file_changes,
     read_file_changes,
     validate_file_changes,
@@ -107,6 +109,36 @@ def test_deduplicate_and_build_file_week(spark: SparkSession) -> None:
     a2 = result[(date(2024, 1, 8), "src/a.py")]
     assert a2["churn_abs"] == 7
     assert a2["churn_rel"] == pytest.approx(7 / 130)
+
+
+def test_attach_delete_ratio_uses_churn_abs_denominator(spark: SparkSession) -> None:
+    w1 = date(2024, 1, 1)
+    rows = _rows() + [
+        # churn_abs = 0 -> delete_ratio NULL, không ghi 0
+        ("r1", "c0", "src/zero.py", datetime(2024, 1, 2, 8), "alice@x", 0, 0, 10, w1),
+    ]
+    deduped = deduplicate_file_changes(
+        spark.createDataFrame(rows, schema=FILE_CHANGES_SCHEMA)
+    )
+    file_week = attach_delete_ratio(build_file_week(deduped), deduped)
+    result = {
+        (row["week_start"], row["file_path"]): row for row in file_week.collect()
+    }
+
+    # a.py tuần 1: churn=18, deleted=2+1=3
+    assert result[(w1, "src/a.py")]["delete_ratio"] == pytest.approx(3 / 18)
+    # empty.py: churn=4, deleted=4
+    assert result[(w1, "src/empty.py")]["delete_ratio"] == pytest.approx(1.0)
+    # neg.py: churn=3, deleted=0
+    assert result[(w1, "src/neg.py")]["delete_ratio"] == pytest.approx(0.0)
+    # zero.py: churn=0 -> NULL
+    assert result[(w1, "src/zero.py")]["delete_ratio"] is None
+
+    stats = collect_delete_ratio_quality(file_week)
+    assert stats["delete_ratio_rows"] == 5
+    assert stats["delete_ratio_null"] == 1
+    assert stats["delete_ratio_min"] == pytest.approx(0.0)
+    assert stats["delete_ratio_max"] == pytest.approx(1.0)
 
 
 def test_last_commit_tiebreak_by_hash(spark: SparkSession) -> None:

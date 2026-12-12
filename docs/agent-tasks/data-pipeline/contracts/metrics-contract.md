@@ -23,7 +23,7 @@ Một hàng cho mỗi `(repo_id, week_start, file_path)`.
 | `file_path` | String | Không | Path đích |
 | `churn_abs` | Int64 | Không | Tổng `added+deleted` |
 | `churn_rel` | Double | Có | `churn_abs / loc_after_week_end` nếu hợp lệ |
-| `delete_ratio` | Double | Có | Chưa chốt mẫu số (GAP-10) |
+| `delete_ratio` | Double | Có | `sum(deleted_lines)/churn_abs`; NULL khi `churn_abs=0` (DEC-22) |
 | `churn_count` | Int64 | Không | Đơn vị chưa chốt (GAP-12) |
 | `n_authors` | Int64 | Không | Distinct `author_email` |
 | `loc_after_week_end` | Int64 | Có | LOC sau commit cuối tuần |
@@ -72,9 +72,15 @@ churn_rel(f,w) = churn_abs(f,w) / loc_after_week_end(f,w)
 
 ### 3.3. `delete_ratio`
 
-- **Chưa chốt (GAP-10).**
-- Thiết kế §1.2.1 gợi ý “số dòng xóa chia số dòng của tệp”; DDD §9 yêu cầu chốt mẫu số.
-- Task MET-01 không tự chọn; nếu cần cột, ghi NULL cho đến khi có quyết định.
+```text
+delete_ratio(f,w) = sum_{c in C(f,w)} deleted_lines_c / churn_abs(f,w)
+                  = NULL  nếu churn_abs(f,w) = 0 hoặc không xác định
+```
+
+- **DEC-22 (CONFIRMED):** mẫu số là `churn_abs = sum(added_lines + deleted_lines)` trên
+  cùng grain file-week sau dedupe; giá trị thuộc `[0,1]`.
+- Không thay NULL bằng 0. Không thêm cột tổng `deleted_lines` vào `file_week_metrics`;
+  tổng này chỉ dùng trong bước transform.
 - Loader/schema cho phép NULL.
 
 ### 3.4. `churn_count`
@@ -133,6 +139,9 @@ entropy_norm = NULL   nếu n = 0
 - Không bắt buộc tính lại toàn bộ lịch sử repo cho entropy; mỗi tuần độc lập.
 - Với batch Parquet hiện tại, `processing/build_metrics.py` có full/scoped; xem `processing/README.md` §6.3.
 - Scoped run phải thay đúng scope, không để sót dữ liệu cũ.
+- **DEC-23 (CONFIRMED):** MET-01 không dùng watermark và không đánh dấu tuần đã đóng;
+  late event/correction được xử lý bằng recompute scope `(repo, week_start)` với
+  `replace_scope`. Mỗi tuần entropy độc lập.
 
 ## 6. Baseline
 
@@ -158,7 +167,7 @@ Xem `clickhouse-schema-contract.md`:
 | `n_files = 0` | CONFIRMED | `entropy_norm=NULL` | DEC-18 |
 | `n_files = 1` | CONFIRMED | `entropy_norm=0` | FR-08 |
 | `churn_abs = 0` | CONFIRMED | Giữ hàng; không vào entropy | Không lọc |
-| `delete_ratio` | OPEN | Chưa tính | GAP-10 |
+| `delete_ratio` | CONFIRMED | `sum(deleted)/churn_abs`; NULL khi `churn_abs=0` | DEC-22 |
 | `churn_count` | CONFIRMED | Số commit duy nhất sau dedupe | DEC-18 |
 
 ## 9. Không thuộc contract
@@ -173,5 +182,7 @@ Xem `clickhouse-schema-contract.md`:
 - Dedupe đúng.
 - NULL không bị thay bằng 0.
 - Scoped recompute đúng.
-- Các GAP-10..13 được ghi rõ, không tự chốt.
+- GAP-10..13 đã chốt (DEC-18, DEC-22) và được ghi rõ.
 - Có test cho tuần `n=0`, `n=1`, `n>1`, `loc=0`.
+- `delete_ratio` đúng DEC-22; NULL khi `churn_abs=0` (không ghi 0).
+- Scoped recompute không dùng watermark (DEC-23).
