@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 
 from .cleaning import (
@@ -27,6 +27,7 @@ from .cleaning import (
     filter_counts,
     load_cleaning_rules,
 )
+from .deltas import ParserRunner, prepare_delta_parquet_dirs
 from .loc import (
     LocError,
     build_forest_dataframe,
@@ -38,11 +39,14 @@ from .loc import (
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_INPUT_ROOT = PROJECT_ROOT / "data" / "parquet"
 DEFAULT_OUTPUT_ROOT = PROJECT_ROOT / "data" / "cleaned"
+DEFAULT_RAW_ROOT = PROJECT_ROOT / "data" / "raw"
+DEFAULT_DELTA_PARQUET_ROOT = PROJECT_ROOT / "data" / "parquet_deltas"
+DEFAULT_DELTA_CHECKPOINT_ROOT = PROJECT_ROOT / "data" / "checkpoints_deltas"
 
 SCHEMA_VERSION = 1
 SOURCE_SCHEMA_VERSION = 1
 DATASETS = ("file_changes", "commits")
-UNRESOLVED_GAPS = ("GAP-19", "GAP-25")
+UNRESOLVED_GAPS: tuple[str, ...] = ()
 
 
 def _utc_now() -> datetime:
@@ -226,6 +230,43 @@ def _write_repo_meta(output_root: Path, meta: dict[str, Any]) -> None:
     _write_json(run_path, payload)
 
 
+def _merge_delta_commits(
+    spark: SparkSession,
+    bootstrap: DataFrame,
+    delta_dirs: list[Path],
+) -> DataFrame:
+    merged = bootstrap
+    for d_dir in delta_dirs:
+        delta_df = read_repo_commits(spark, d_dir)
+        if delta_df is not None:
+            merged = merged.unionByName(delta_df)
+    if delta_dirs:
+        merged = merged.dropDuplicates(["repo", "commit_hash"])
+    return merged
+
+
+def _merge_delta_file_changes(
+    spark: SparkSession,
+    bootstrap: DataFrame,
+    delta_dirs: list[Path],
+) -> DataFrame:
+    merged = bootstrap
+    for d_dir in delta_dirs:
+        delta_df = read_repo_file_changes(spark, d_dir)
+        if delta_df is not None:
+            merged = merged.unionByName(delta_df)
+    if delta_dirs:
+        w = Window.partitionBy("repo", "commit_hash", "file_path").orderBy(
+            F.col("updated_at").desc_nulls_last()
+        )
+        merged = (
+            merged.withColumn("_rn", F.row_number().over(w))
+            .filter(F.col("_rn") == 1)
+            .drop("_rn")
+        )
+    return merged
+
+
 def normalize_repository(
     spark: SparkSession,
     repo_dir: Path,
@@ -236,6 +277,10 @@ def normalize_repository(
     force: bool = False,
     shuffle_partitions: int = 8,
     broadcast_forest: str = "auto",
+    raw_root: Path | None = DEFAULT_RAW_ROOT,
+    delta_parquet_root: Path = DEFAULT_DELTA_PARQUET_ROOT,
+    delta_checkpoint_root: Path = DEFAULT_DELTA_CHECKPOINT_ROOT,
+    parser_runner: ParserRunner | None = None,
 ) -> dict[str, Any]:
     """Chuẩn hóa một repository; raise lỗi để caller xử lý theo repo."""
     repo_id = repo_dir.name.removeprefix("repo=")
@@ -246,7 +291,22 @@ def normalize_repository(
 
     commits = read_repo_commits(spark, repo_dir)
     file_changes = read_repo_file_changes(spark, repo_dir)
-    if commits is None or file_changes is None:
+    has_bootstrap = commits is not None and file_changes is not None
+
+    delta_dirs: list[Path] = []
+    if raw_root is not None:
+        delta_dirs = prepare_delta_parquet_dirs(
+            repo_id,
+            repo_dir,
+            raw_root=raw_root,
+            delta_parquet_root=delta_parquet_root,
+            delta_checkpoint_root=delta_checkpoint_root,
+            has_bootstrap_data=has_bootstrap,
+            parser_runner=parser_runner,
+            force_parse_deltas=force,
+        )
+
+    if not has_bootstrap:
         meta = {
             "repo": repo_id,
             "status": "skipped",
@@ -257,6 +317,11 @@ def normalize_repository(
         }
         _write_repo_meta(output_root, meta)
         return meta
+
+    assert commits is not None and file_changes is not None
+    if delta_dirs:
+        commits = _merge_delta_commits(spark, commits, delta_dirs)
+        file_changes = _merge_delta_file_changes(spark, file_changes, delta_dirs)
 
     commit_rows = first_parent_rows(commits)
     forest_rows, forest_summary = number_forest(repo_id, commit_rows)
@@ -358,6 +423,11 @@ def normalize_repository(
         "filtered": counts,
         "forest": forest_summary,
         "elapsed_seconds": elapsed,
+        "incremental_runs_merged": len(delta_dirs),
+        "gap_decisions": {
+            "GAP-19": "DEC-29 (giữ --no-renames + lọc 0/0; mở rộng deferred Stage 3)",
+            "GAP-25": "DEC-29 (ghép bootstrap + delta Parquet trước khi tính LOC)",
+        },
         "unresolved_gaps": list(UNRESOLVED_GAPS),
     }
     _write_repo_meta(output_root, meta)
@@ -385,6 +455,10 @@ def normalize_repositories(
     force: bool = False,
     shuffle_partitions: int = 8,
     broadcast_forest: str = "auto",
+    raw_root: Path | None = DEFAULT_RAW_ROOT,
+    delta_parquet_root: Path = DEFAULT_DELTA_PARQUET_ROOT,
+    delta_checkpoint_root: Path = DEFAULT_DELTA_CHECKPOINT_ROOT,
+    parser_runner: ParserRunner | None = None,
 ) -> tuple[list[dict[str, Any]], list[tuple[str, str]]]:
     """Chuẩn hóa tuần tự; một repo lỗi không chặn repo khác."""
     successes: list[dict[str, Any]] = []
@@ -401,6 +475,10 @@ def normalize_repositories(
                 force=force,
                 shuffle_partitions=shuffle_partitions,
                 broadcast_forest=broadcast_forest,
+                raw_root=raw_root,
+                delta_parquet_root=delta_parquet_root,
+                delta_checkpoint_root=delta_checkpoint_root,
+                parser_runner=parser_runner,
             )
             successes.append(meta)
         except Exception as exc:  # noqa: BLE001 - tiếp tục repo khác theo yêu cầu

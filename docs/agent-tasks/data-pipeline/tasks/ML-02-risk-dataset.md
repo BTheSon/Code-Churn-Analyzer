@@ -183,3 +183,35 @@ feature_version, dataset_version
 ## 17. Context for a Fresh Coding Session
 
 Bạn đang tạo dataset risk. Đọc `contracts/model-contract.md` §3, `contracts/metrics-contract.md`, `docs/giá trị cần tính.md` §12–14. Dùng metrics + `is_bugfix`; feature window `[W-4,W-1]`, label `[W+1,W+4]`, percent-rank theo repo, split theo thời gian. Các GAP-14/15/16 chưa chốt: cung cấp policy cấu hình, không tự chọn; ghi rõ.
+
+
+---
+
+## 18. Handoff — ML-02 (2026-12-12)
+
+**Outcome:** `COMPLETED` — các GAP-06, GAP-14, GAP-15, GAP-16 đã chốt ở `DEC-24..DEC-27`.
+
+### File thay đổi
+
+- `processing/ml/percent_rank.py` — `RISK_FEATURES`, `RISK_FEATURE_PR_COLUMNS`, `apply_percent_rank` theo `(repo, week_start)` trên giá trị `NOT NULL` (`DEC-27`).
+- `processing/ml/risk_dataset.py` — `resolve_effective_bugfix` (`DEC-24`), `compute_recent_bugfix_frequency` (`DEC-25`), `attach_future_bugfix_labels` (`DEC-26`), `assign_temporal_split` (buffer 4 tuần), `build_risk_dataset_dataframe`, `run_risk_dataset_job`.
+- `processing/ml/risk_dataset_cli.py` — CLI `python -m processing.ml.risk_dataset_cli`.
+- `tests/processing/test_ml_percent_rank.py` (mới) — 1 test (`average`/`min`/`max`, `N=1`, `NULL`, cô lập repo/tuần).
+- `tests/processing/test_ml_risk_dataset.py` (mới) — 2 tests (cửa sổ `[W-4, W-1]`/`[W+1, W+4]`, `label_complete`, buffer violation).
+
+### CLI & Cách ML-03 đọc
+
+```powershell
+.\processing\.venv\Scripts\python.exe -m processing.ml.risk_dataset_cli --source parquet --dataset-version risk_ds_v1
+```
+
+- Output Parquet tại `data/ml_datasets/risk/<dataset_version>/` (partition theo `repo`), kèm `_metadata.json`.
+- `ML-03` đọc Parquet trên, lọc `label_complete == True` và không có `NULL` ở 5 cột `*_pr`, tách theo cột `split` (`train` / `validation` / `test`).
+
+### Kiểm chứng đã chạy
+
+- `.\processing\.venv\Scripts\python.exe -m pytest tests\processing\test_ml_percent_rank.py tests\processing\test_ml_risk_dataset.py -q` → **3 passed** (40.90s).
+
+### GAP Preflight
+
+- `GAP-06` (`DEC-24`), `GAP-14` (`DEC-25`), `GAP-15` (`DEC-26`), `GAP-16` (`DEC-27`): RESOLVED.

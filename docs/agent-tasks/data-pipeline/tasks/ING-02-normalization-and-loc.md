@@ -343,3 +343,14 @@ cần người dùng chốt GAP-19/GAP-25 trước khi hoàn tất.
 - Normalization cần PySpark 4.x. `ingestion/.venv` hiện chưa cài; đã khai báo trong
   `ingestion/requirements.txt`. Test Spark chạy bằng `processing/.venv` theo quy ước AGENTS
   ("use processing/.venv for Python tests").
+
+---
+
+### Cập nhật Handoff — ING-02 (2026-12-12)
+
+**Outcome:** `COMPLETED` — `GAP-19` và `GAP-25` đã được chốt bởi `DEC-29`.
+
+- `ingestion/normalization/deltas.py` (mới): đọc `extractor.state.json`, kiểm tra lịch sử bootstrap, gọi `churn-parser` cho từng delta incremental vào `data/parquet_deltas/<repo_id>/run=<run_id>/` (có cache `parsed.json`).
+- `ingestion/normalization/pipeline.py`, `cli.py`: tự động union `bootstrap Parquet + delta Parquet` và dedupe theo `(repo, commit_hash)` / `(repo, commit_hash, file_path)` trước khi tính LOC first-parent; thêm `--raw-root`, `--delta-parquet-root`, `--delta-checkpoint-root`.
+- `ingestion/README.md`: bổ sung ghi chú incremental delta (`DEC-29`) tại §8.
+- `tests/ingestion/test_normalization.py`: thêm 2 test (`test_incremental_delta_merges_before_loc`, `test_incremental_delta_without_bootstrap_raises`) → **9 passed** (203.30s).

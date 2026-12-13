@@ -270,7 +270,9 @@ def test_pipeline_writes_normalized_dataset_and_metadata(
     assert meta["status"] == "success"
     assert meta["rows_file_changes"] == 3
     assert meta["rows_commits"] == 2
-    assert meta["unresolved_gaps"] == ["GAP-19", "GAP-25"]
+    assert meta["unresolved_gaps"] == []
+    assert "GAP-19" in meta["gap_decisions"]
+    assert "GAP-25" in meta["gap_decisions"]
     assert meta["filtered"]["merge"] == 1
 
     changes = load_normalized_file_changes(spark, output_root, REPO_ID)
@@ -369,3 +371,134 @@ def test_cli_rejects_unknown_repo_filter(tmp_path: Path) -> None:
         ]
     )
     assert result == 2
+
+
+def test_incremental_delta_merges_before_loc(spark: SparkSession, tmp_path: Path) -> None:
+    from ingestion.normalization.deltas import IncrementalNormalizationError  # noqa: F401
+
+    now = REFERENCE
+    bootstrap_commits = [
+        (REPO_ID, "c1", [], _utc(2024, 5, 6), "Alice", "alice@example.com", "init", ""),
+    ]
+    bootstrap_changes = [
+        (REPO_ID, "c1", "src/a.c", _utc(2024, 5, 6), "Alice", "alice@example.com", 10, 0, None, None, None, 1, now),
+    ]
+    input_root = tmp_path / "parquet"
+    repo_dir = _write_parser_dataset(spark, input_root, bootstrap_commits, bootstrap_changes)
+
+    raw_root = tmp_path / "raw"
+    delta_raw = raw_root / REPO_ID / "deltas" / "c1-c3.raw"
+    delta_raw.parent.mkdir(parents=True, exist_ok=True)
+    delta_raw.write_bytes(b"--COMMIT--\x00delta")
+
+    state_payload = {
+        "state_version": 1,
+        "repo_id": REPO_ID,
+        "runs": [
+            {"run_id": "boot-001", "mode": "bootstrap", "raw_path": str(raw_root / REPO_ID / "history.raw")},
+            {"run_id": "inc-001", "mode": "incremental", "raw_path": str(delta_raw)},
+        ],
+    }
+    (raw_root / REPO_ID / "extractor.state.json").write_text(
+        json.dumps(state_payload),
+        encoding="utf-8",
+    )
+
+    delta_commits = [
+        (REPO_ID, "c2", ["c1"], _utc(2024, 5, 7), "Bob", "bob@example.com", "feat", ""),
+        (REPO_ID, "c3", ["c2"], _utc(2024, 5, 8), "Bob", "bob@example.com", "trim", ""),
+    ]
+    delta_changes = [
+        (REPO_ID, "c2", "src/a.c", _utc(2024, 5, 7), "Bob", "bob@example.com", 5, 2, None, None, None, 1, now),
+        (REPO_ID, "c3", "src/a.c", _utc(2024, 5, 8), "Bob", "bob@example.com", 0, 3, None, None, None, 1, now),
+    ]
+
+    calls: list[Path] = []
+
+    def fake_runner(raw_file: Path, repo_id: str, out_root: Path, ckpt_root: Path) -> None:
+        calls.append(raw_file)
+        _write_parser_dataset(spark, out_root, delta_commits, delta_changes)
+
+    rules = load_cleaning_rules(PROJECT_ROOT / "config" / "cleaning_rules.yaml")
+    delta_parquet_root = tmp_path / "parquet_deltas"
+    delta_ckpt_root = tmp_path / "checkpoints_deltas"
+    output_root = tmp_path / "cleaned"
+
+    meta = normalize_repository(
+        spark,
+        repo_dir,
+        output_root,
+        rules,
+        reference_time=REFERENCE,
+        shuffle_partitions=2,
+        raw_root=raw_root,
+        delta_parquet_root=delta_parquet_root,
+        delta_checkpoint_root=delta_ckpt_root,
+        parser_runner=fake_runner,
+    )
+    assert meta["status"] == "success"
+    assert meta["incremental_runs_merged"] == 1
+    assert meta["unresolved_gaps"] == []
+    assert len(calls) == 1
+
+    fc_rows = {
+        r["commit_hash"]: (r["loc_after"], r["loc_confident"])
+        for r in load_normalized_file_changes(spark, output_root, REPO_ID).collect()
+    }
+    assert fc_rows == {
+        "c1": (10, True),
+        "c2": (13, True),
+        "c3": (10, True),
+    }
+
+    # Lần chạy 2 dùng cache parsed.json, không gọi lại parser_runner
+    output_root_2 = tmp_path / "cleaned_2"
+    normalize_repository(
+        spark,
+        repo_dir,
+        output_root_2,
+        rules,
+        reference_time=REFERENCE,
+        shuffle_partitions=2,
+        raw_root=raw_root,
+        delta_parquet_root=delta_parquet_root,
+        delta_checkpoint_root=delta_ckpt_root,
+        parser_runner=fake_runner,
+    )
+    assert len(calls) == 1
+
+
+def test_incremental_delta_without_bootstrap_raises(spark: SparkSession, tmp_path: Path) -> None:
+    from ingestion.normalization.deltas import IncrementalNormalizationError
+
+    repo_dir = tmp_path / "parquet" / f"repo={REPO_ID}"
+    repo_dir.mkdir(parents=True)
+
+    raw_root = tmp_path / "raw"
+    delta_raw = raw_root / REPO_ID / "deltas" / "c1-c2.raw"
+    delta_raw.parent.mkdir(parents=True, exist_ok=True)
+    delta_raw.write_bytes(b"--COMMIT--")
+    (raw_root / REPO_ID / "extractor.state.json").write_text(
+        json.dumps(
+            {
+                "state_version": 1,
+                "repo_id": REPO_ID,
+                "runs": [{"run_id": "inc-001", "mode": "incremental", "raw_path": str(delta_raw)}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    rules = load_cleaning_rules(PROJECT_ROOT / "config" / "cleaning_rules.yaml")
+    with pytest.raises(IncrementalNormalizationError, match="thiếu dữ liệu bootstrap"):
+        normalize_repository(
+            spark,
+            repo_dir,
+            tmp_path / "cleaned",
+            rules,
+            reference_time=REFERENCE,
+            shuffle_partitions=2,
+            raw_root=raw_root,
+            delta_parquet_root=tmp_path / "parquet_deltas",
+            delta_checkpoint_root=tmp_path / "checkpoints_deltas",
+        )

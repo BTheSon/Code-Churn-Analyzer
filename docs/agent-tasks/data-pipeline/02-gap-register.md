@@ -39,19 +39,19 @@ GAP `BLOCKING` phải có quyết định hoặc task chỉ được `PARTIALLY_
 | GAP-17 | Model artifact/version | `ghi_chu_ky_thuat.md` §5.4; DB-02 | **DEC-19**: filesystem `data/models/<model_type>/<model_version>/` + metadata JSON; `model_version=<model_type>-<YYYYMMDD>-<NNN>` | ML-01, ML-03, ML-04 |
 | GAP-23 | `daily_activity` aggregate state | DDD DB-04; `init.sql` | **DEC-20**: giữ `AggregateFunction(uniqExact, String)`, đọc `uniqExactMerge` | CH-01, SYNC-01 |
 | GAP-10 | Mẫu số `delete_ratio` | `giá trị cần tính.md` §2; DDD §9 | **DEC-22**: `sum(deleted)/churn_abs`, NULL khi churn_abs=0, miền 0–1 | MET-01 |
-| GAP-18 | Late event/watermark/đóng tuần | §2.3.2; `ghi_chu_ky_thuat.md` §2 | **DEC-21** (STR-01), **DEC-23** (MET-01): không watermark, recompute scoped | STR-01, MET-01 |
+| GAP-18 | Late event/watermark/đóng tuần | §2.3.2; `ghi_chu_ky_thuat.md` §2 | **DEC-21** (STR-01), **DEC-23** (MET-01), **DEC-28** (ML-04): không watermark, recompute/score scoped | STR-01, MET-01, ML-04 |
+| GAP-06 | Nơi lưu/vận chuyển label `is_bugfix` | Thiết kế không có bảng commits | **DEC-24**: `ML-01` xuất Parquet `data/labels/commit_labels`; `ML-02`/`ML-04` dùng `coalesce(file_changes.is_bugfix, commit_labels.is_bugfix)`; không sửa DDL CH | ML-01, ML-02, ML-04 |
+| GAP-14 | Cách đếm `recent_bugfix_frequency` | `giá trị cần tính.md` §12 | **DEC-25**: `COUNT(DISTINCT commit_hash)` trong `[W-4, W-1]`, hỗ trợ `count_mode` cấu hình | ML-02, ML-04 |
+| GAP-15 | Mẫu thiếu cửa sổ tương lai 4 tuần | `giá trị cần tính.md` §13 | **DEC-26**: giữ mẫu trong dataset với `label_complete=false`, `label=NULL`; `ML-03` lọc `label_complete=true` | ML-02, ML-03 |
+| GAP-16 | Percent-rank tie/repo nhỏ/inference | `giá trị cần tính.md` §14 | **DEC-27**: theo `(repo, week_start)` trên giá trị `NOT NULL`, mặc định `average`, `N<=1 → 0.0`; skip dòng thiếu feature ở `ML-03/04` | ML-02, ML-03, ML-04 |
+| GAP-19 | Whitespace-only và rename | FR-04; `cleaning.py`; `extractor.py` | **DEC-29**: giữ `--no-renames` + lọc `0/0` cho phạm vi hiện tại; mở rộng diff/rename `DEFERRED` sang Stage 3 | ING-02 |
+| GAP-25 | Cách tiêu thụ delta incremental | DEC-15; parser checkpoint | **DEC-29**: `ING-02` đọc `extractor.state.json`, parse delta ra thư mục riêng, union với bootstrap trước khi tính LOC | ING-02 |
 
 ## 3. GAP còn mở
 
 | ID | Nội dung | Nguồn | Ảnh hưởng task | Mức độ | Câu hỏi cần chốt | Phần độc lập có thể làm |
 |---|---|---|---|---|---|---|
-| GAP-06 | Nơi lưu/vận chuyển label `is_bugfix` | Thiết kế không có bảng commits; hai event type | KFK-01, STR-01, ML-01, ML-02 | BLOCKING | Compacted topic `commit_labels`, bảng CH mới, hay stream-stream join? | Classifier training; STR-01 ghi `is_bugfix` NULL |
-| GAP-14 | Cách đếm `recent_bugfix_frequency` | `giá trị cần tính.md` §12 | ML-02 | BLOCKING | Số commit sửa lỗi khác nhau hay số lần tệp bị chạm? | Feature window/tính theo contract |
-| GAP-15 | Mẫu thiếu cửa sổ tương lai 4 tuần | `giá trị cần tính.md` §13 | ML-02 | BLOCKING | Loại mẫu hay gán nhãn 0? | Có cờ `label_complete` |
-| GAP-16 | Percent-rank tie/repo nhỏ/inference | `giá trị cần tính.md` §14 | ML-02, ML-04 | BLOCKING | `(rank-1)/(N-1)`, average/max rank? N=1? Phân phối lúc inference? | Hàm percent-rank có test |
-| GAP-19 | Whitespace-only và rename | FR-04; `cleaning.py`; `extractor.py` | ING-02 | BLOCKING | Cách phát hiện whitespace? Gộp rename theo path nào? | Các filter hiện có |
 | GAP-24 | Spark runtime/compose | `deploy/docker-compose.yml` | Stage 3 | DEFERRED | Spark local hay container? | Chạy local theo `processing/spark.py` |
-| GAP-25 | Cách tiêu thụ delta incremental | DEC-15; parser checkpoint; ING-02 §11 | ING-02 | BLOCKING | ING-02 tự ghép bootstrap Parquet + delta raw, hay parse delta với checkpoint/output root riêng rồi merge dataset? | ING-01 đã phát delta + manifest `runs[]` đúng format; ING-02 đọc `extractor.state.json` |
 
 ## 4. GAP chi tiết
 
@@ -68,16 +68,7 @@ GAP `BLOCKING` phải có quyết định hoặc task chỉ được `PARTIALLY_
 
 **Bằng chứng:** `commits` Parquet có `subject`/`body`; `file_changes` không có message; thiết kế không có bảng commits trong ClickHouse. Hai event type đã chốt (DEC-07).
 
-**Ảnh hưởng:** ML-01, ML-02, STR-01.
-
-**Đề xuất (PROPOSED):**
-
-- ML-01 huấn luyện classifier, phát artifact + interface `classify(commit_message)`.
-- Một trong ba hướng:
-  1. Compacted topic `commit_labels` key `commit_hash`; STR-01 lookup/join.
-  2. Bảng `commit_labels` trong ClickHouse (thêm DDL).
-  3. Stream-stream join commit/file + model UDF, không lưu label.
-- Chưa chọn. STR-01 ghi `is_bugfix = NULL` nếu chưa có label; `file_changes.is_bugfix` nullable.
+**Trạng thái:** **RESOLVED** bởi **DEC-24** (2026-12-12). `ML-01` xuất Parquet `data/labels/commit_labels`; `ML-02`/`ML-04` dùng `coalesce(file_changes.is_bugfix, commit_labels.is_bugfix)`; không sửa DDL ClickHouse.
 
 ### GAP-10..13 — Metric edge semantics
 
@@ -93,7 +84,7 @@ trên grain file-week; `NULL` khi `churn_abs=0`; miền 0–1.
 
 **Bằng chứng:** `giá trị cần tính.md` §12–14.
 
-**Nguyên tắc:** ML-02/ML-04 phải có hàm percent-rank có test; không tự chọn tie/small-N. Có thể dùng cấu hình `tie_policy` với giá trị mặc định `PROPOSED` và ghi rõ.
+**Trạng thái:** **RESOLVED** bởi **DEC-25, DEC-26, DEC-27** (2026-12-12). Đã chốt đếm distinct commits (`GAP-14`), giữ dòng `label_complete=false` với `label=NULL` và lọc khi train (`GAP-15`), và `percent_rank` theo `(repo, week_start)` trên giá trị `NOT NULL` (`GAP-16`).
 
 ### GAP-17 — Model artifact
 
@@ -109,21 +100,13 @@ code dùng interface `ModelArtifactStore` với adapter filesystem. Không lưu 
 
 **Bằng chứng:** Thiết kế §2.3.2; `ghi_chu_ky_thuat.md` §2.1–2.2.
 
-**Đã chốt cho STR-01 (DEC-21, 2026-12-09):** không watermark, không finalize tuần;
-dedupe theo khóa + sink `append_new`; late/correction xử lý bằng scoped recompute/upsert sau.
-
-**Đã chốt cho MET-01 (DEC-23, 2026-12-11):** không watermark, không finalize tuần;
-recompute theo scope `(repo, week_start)` bằng `replace_scope`; late event xử lý ở lần
-recompute sau. Không thêm cột trạng thái tuần.
+**Trạng thái:** **RESOLVED toàn phần** bởi **DEC-21** (STR-01), **DEC-23** (MET-01), và **DEC-28** (ML-04, 2026-12-12). Không watermark, không đóng tuần cứng; xử lý late event bằng recompute/rescore scoped với `replace_scope`.
 
 ### GAP-19 — Whitespace/rename
 
 **Bằng chứng:** `extractor.py` dùng `--no-renames`; `cleaning.py` chỉ loại 0/0; FR-04 yêu cầu cả hai.
 
-**Nguyên tắc:** ING-02 phải có test cho hai trường hợp; nếu chưa chốt cách xử lý, ghi `UNRESOLVED` và không tuyên bố FR-04 hoàn tất.
-
-**Hiện trạng (ING-02, 2026-12-06):** đã port filter hiện có và giữ `--no-renames` (rename = xóa + thêm);
-whitespace-only và gộp rename vẫn `UNRESOLVED`.
+**Trạng thái:** **RESOLVED** cho phạm vi hiện tại bởi **DEC-29** (2026-12-12): giữ `--no-renames` và lọc `0/0`; phần diff whitespace-only và gộp rename `DEFERRED` sang Stage 3.
 
 ### GAP-20 — Incremental extraction
 
@@ -135,14 +118,7 @@ whitespace-only và gộp rename vẫn `UNRESOLVED`.
 
 **Bằng chứng:** parser khóa checkpoint theo `raw_path + size + SHA-256`; delta mới không thể resume checkpoint của `history.raw`. ING-02 §11 yêu cầu "nếu incremental, phải ghép được lịch sử cũ".
 
-**Ảnh hưởng:** ING-02.
-
-**Đề xuất (PROPOSED, chưa chốt):** ING-02 đọc `extractor.state.json`, xử lý `history.raw` + các delta theo `runs[]` trước khi tính LOC; hoặc parse delta với checkpoint/output root riêng rồi merge fragment. Không chọn thay người dùng.
-
-**Phần độc lập:** ING-01 phát delta đúng format raw và manifest đầy đủ.
-
-**Hiện trạng (ING-02, 2026-12-06):** pipeline chỉ đọc parser Parquet hiện có trong `data/parquet`;
-chưa có đường parse/ghép delta, nên commit incremental chưa vào normalized feed.
+**Trạng thái:** **RESOLVED** bởi **DEC-29** (2026-12-12): `ING-02` đọc `extractor.state.json`, parse delta ra thư mục riêng theo `run_id`, union với bootstrap Parquet và dedupe trước khi tính LOC.
 
 ## 5. Quy tắc cập nhật
 

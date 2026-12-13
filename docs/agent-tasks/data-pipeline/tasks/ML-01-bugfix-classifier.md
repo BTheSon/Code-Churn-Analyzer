@@ -192,3 +192,39 @@ Hiện chưa có code. Parser `commits` có `subject`/`body`; `file_changes` kh�
 ## 17. Context for a Fresh Coding Session
 
 Bạn đang xây classifier `is_bugfix` bằng Spark MLlib. Đọc `contracts/model-contract.md` §2, `docs/giá trị cần tính.md` §11, `docs/ghi_chu_ky_thuat.md` §5.3, và schema `commits` trong parser. Dùng subject/body; nhãn yếu từ keyword; loại keyword khỏi feature; chia theo thời gian. Chưa chốt nơi lưu label (GAP-06) và artifact (GAP-17): cung cấp interface, không tự chọn transport/ghi CH.
+
+
+---
+
+## 18. Handoff — ML-01 (2026-12-12)
+
+**Outcome:** `COMPLETED` — GAP-17 đã chốt ở `DEC-19` và GAP-06 đã chốt ở `DEC-24`.
+
+### File thay đổi
+
+- `processing/ml/__init__.py` — export API `processing.ml`.
+- `processing/ml/artifact_store.py` — `ModelArtifactStore`, `FilesystemModelArtifactStore` theo `DEC-19` (`artifact.json` + `metadata.json` + `artifact_sha256`, version bất biến).
+- `processing/ml/bugfix_classifier.py` — `normalize_commit_message_col`, `train_bugfix_classifier` (weak label + loại keyword khỏi feature + temporal split + class weight + HashingTF/IDF/LR), `BugfixClassifier` (`classify`, `classify_dataframe`), `evaluate_bugfix_predictions`, `write_commit_labels_parquet`.
+- `processing/ml/bugfix_cli.py` — CLI `python -m processing.ml.bugfix_cli train|infer`.
+- `tests/processing/test_ml_artifact_store.py` (mới) — 3 tests.
+- `tests/processing/test_ml_bugfix.py` (mới) — 4 tests.
+
+### Interface & Cách chạy
+
+```powershell
+# Huấn luyện
+.\processing\.venv\Scripts\python.exe -m processing.ml.bugfix_cli train --input-root data/cleaned/commits --models-root data/models
+
+# Suy luận xuất nhãn ra data/labels/commit_labels (DEC-24)
+.\processing\.venv\Scripts\python.exe -m processing.ml.bugfix_cli infer --input-root data/cleaned/commits --models-root data/models --output-root data/labels/commit_labels
+```
+
+### Kiểm chứng đã chạy
+
+- `.\processing\.venv\Scripts\python.exe -m pytest tests\processing\test_ml_artifact_store.py tests\processing\test_ml_bugfix.py -q` → **7 passed** (148.55s).
+
+### GAP Preflight
+
+- `GAP-17`: RESOLVED (`DEC-19`).
+- `GAP-06`: RESOLVED (`DEC-24` — xuất Parquet `data/labels/commit_labels`, không sửa DDL ClickHouse).
+- Đánh giá ~200 commit gán tay: thuộc Stage 3 (`DEC-03`), không thuộc phạm vi task này.

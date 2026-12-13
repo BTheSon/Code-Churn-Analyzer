@@ -48,8 +48,8 @@
 
 ### 2.5. Label transport
 
-- GAP-06 chưa chốt: compacted topic / bảng CH / stream join.
-- ML-01 không tự chọn; cung cấp interface để STR-01/ML-02 dùng.
+- **DEC-24 (2026-12-12):** Không sửa DDL ClickHouse. `ML-01` xuất nhãn cấp commit ra Parquet `data/labels/commit_labels/` (partition theo `repo`, gồm `repo`, `commit_hash`, `committed_at`, `is_bugfix`, `probability`, `model_version`, `updated_at`) và cung cấp interface `BugfixClassifier`.
+- `ML-02` và `ML-04` đọc `is_bugfix` theo `(repo, commit_hash)` bằng `coalesce(file_changes.is_bugfix, commit_labels.is_bugfix)`.
 - `file_changes.is_bugfix` nullable cho phép sync trước khi label có.
 
 ## 3. Risk dataset
@@ -74,10 +74,10 @@ Một mẫu cho mỗi `(repo_id, week_start, file_path)`.
 recent_bugfix_frequency(f,W) = COUNT(BugfixTouches(f,[W-4,W-1]))
 ```
 
-- Chỉ dùng commit có `is_bugfix = 1` trong 4 tuần trước W.
+- Chỉ dùng commit có `is_bugfix = 1` trong 4 tuần trước W (`[W - 28 ngày, W - 7 ngày]`).
 - Không dùng tuần W hoặc tương lai.
-- Cách đếm (commit distinct hay số lần chạm) là GAP-14; task phải có cấu hình/ghi rõ.
-- Nếu file chưa từng có bugfix → 0 (theo thiết kế).
+- **DEC-25 (2026-12-12):** Đếm số commit sửa lỗi duy nhất (`COUNT(DISTINCT commit_hash)`); hỗ trợ tham số cấu hình `count_mode` (mặc định `"distinct_commits"`).
+- Nếu file chưa từng có bugfix trong cửa sổ → 0.
 
 ### 3.4. Label
 
@@ -86,8 +86,8 @@ y(f,W) = 1 nếu file bị chạm bởi ít nhất một commit is_bugfix=1 tron
          0 nếu ngược lại
 ```
 
-- Cần đủ 4 tuần tương lai.
-- Mẫu thiếu cửa sổ: GAP-15; đề xuất loại + cờ `label_complete=false`.
+- Cần đủ 4 tuần tương lai (`W + 28 ngày <= max_observed_week(repo)`).
+- **DEC-26 (2026-12-12):** Mẫu thiếu cửa sổ tương lai giữ trong dataset với `label_complete=false` và `label=NULL`; `ML-03` chỉ lọc `label_complete=true` để huấn luyện/đánh giá.
 - Không để dữ liệu tương lai lọt vào feature.
 - Chia train/validation/test theo thời gian, có buffer 4 tuần giữa các tập.
 
@@ -97,10 +97,9 @@ y(f,W) = 1 nếu file bị chạm bởi ít nhất một commit is_bugfix=1 tron
 percent_rank(x) = (rank(x) - 1) / (N - 1)
 ```
 
-- Tính trong từng `repo_id`, từng feature.
-- GAP-16: tie policy, N=1, phân phối lúc inference vẫn chưa chốt.
-- Task dùng hàm `percent_rank` có test; policy cấu hình được, mặc định `PROPOSED` (average rank), ghi rõ.
-- Phải dùng cùng quy tắc ở training và inference.
+- **DEC-27 (2026-12-12):** Tính trong từng `(repo, week_start)` trên các giá trị `NOT NULL` của từng feature (tránh temporal leakage và đồng nhất giữa training và inference).
+- Quy tắc: feature `NULL` → `*_pr = NULL`; `N_valid <= 1` → `0.0`; `N_valid > 1` dùng `average` rank mặc định (hỗ trợ cấu hình `"average" | "min" | "max"`).
+- Dòng thiếu bất kỳ feature bắt buộc nào (`any *_pr IS NULL`) bị bỏ qua khi train (`ML-03`) và khi score (`ML-04`).
 
 ### 3.6. Output dataset
 
@@ -178,9 +177,9 @@ repo, week_start, file_path, risk_score, model_version, updated_at
 ```
 
 - `risk_score` 0–1; không mặc định là xác suất hiệu chuẩn.
-- Cùng percent-rank policy với training.
-- Không score nếu thiếu feature bắt buộc; policy GAP-16.
-- Ghi qua sink/Parquet; idempotent theo scope.
+- Cùng percent-rank policy với training (`DEC-27`).
+- Không score nếu thiếu feature bắt buộc (`DEC-27`); ghi thống kê số dòng bị skip.
+- **DEC-28 (2026-12-12):** Không watermark/khóa tuần; chấm điểm theo scope `(repo, week_start)` và ghi qua `ClickHouseSink` mode `replace_scope` (hoặc Parquet cho `SYNC-01`).
 
 ## 6. Không thuộc contract
 
@@ -193,11 +192,11 @@ repo, week_start, file_path, risk_score, model_version, updated_at
 
 | GAP | Ảnh hưởng |
 |---|---|
-| GAP-06 | Label transport |
-| GAP-11/12/13 | Feature input/null |
+| GAP-06 | RESOLVED (DEC-24) — Parquet `data/labels/commit_labels` + coalesce |
+| GAP-11/12/13 | RESOLVED (DEC-18) — Feature input/null |
 | GAP-10 | RESOLVED (DEC-22); `delete_ratio` không phải feature của model |
-| GAP-14 | Recent bugfix count |
-| GAP-15 | Label completeness |
-| GAP-16 | Percent rank |
+| GAP-14 | RESOLVED (DEC-25) — `COUNT(DISTINCT commit_hash)` |
+| GAP-15 | RESOLVED (DEC-26) — `label_complete=false`, `label=NULL`, lọc khi train |
+| GAP-16 | RESOLVED (DEC-27) — `(repo, week_start)`, `NOT NULL`, `average`, `N<=1→0.0` |
 | GAP-17 | Artifact/version — **RESOLVED (DEC-19)** |
-| GAP-18 | MET-01 RESOLVED (DEC-23); scoring window của ML-04 chưa chốt |
+| GAP-18 | RESOLVED toàn phần (DEC-21, DEC-23, DEC-28) |

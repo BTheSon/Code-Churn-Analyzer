@@ -377,6 +377,10 @@ Chạy **trước Kafka**, đọc parser output `data/parquet` và ghi normalize
 - Thêm `week_start` (thứ Hai UTC) và `year` theo `week_start`.
 - Giữ `repo_id = owner_name`, `author_date` = author date; `loc_after` NULL/âm được giữ,
   `is_bugfix`/`churn_type` để NULL.
+- **Incremental delta (DEC-29):** nếu `data/raw/<repo_id>/extractor.state.json` có run
+  `incremental`, tự động parse delta ra `data/parquet_deltas` (checkpoint riêng), union
+  với bootstrap Parquet và dedupe trước khi tính LOC. Quy ước `--no-renames` + lọc `0/0`
+  được giữ nguyên; mở rộng diff whitespace/rename để ở Stage 3.
 
 Output (giữ tên cột vật lý của registry SYNC-01):
 

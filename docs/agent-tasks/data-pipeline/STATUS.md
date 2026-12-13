@@ -1,6 +1,6 @@
 # STATUS — Task Pack Data Pipeline
 
-- Cập nhật: 2026-12-11
+- Cập nhật: 2026-12-12
 - Nguồn trạng thái: task file §18 (nếu có), `handoffs/<TASK-ID>.md`, GAP Register, git history.
 - Không đánh dấu `COMPLETED` nếu còn GAP blocking chưa có quyết định.
 
@@ -9,16 +9,16 @@
 | Task | Status | Evidence | Blocking GAP | Handoff |
 |---|---|---|---|---|
 | `ING-01` | `COMPLETED` | Commit `c09f9a7`; `ingestion/extractor.py`; `tests/ingestion/test_extractor_incremental.py`; handoff claims 16 passed | — | task §18 |
-| `ING-02` | `PARTIALLY_COMPLETED` | Commit `25270b6`; `ingestion/normalization/`; `tests/ingestion/test_normalization.py`; handoff claims 7 passed | GAP-19, GAP-25 | task §18 |
+| `ING-02` | `COMPLETED` | `ingestion/normalization/` + `deltas.py`; `tests/ingestion/test_normalization.py` → 9 passed | — (DEC-29) | task §18 |
 | `KFK-01` | `COMPLETED` | `ingestion/kafka_producer/`; `tests/ingestion/test_kafka_producer*.py` → 19 passed (1 integration Kafka thật) | — (GAP-06 dùng NULL) | task §18 |
 | `STR-01` | `COMPLETED` | `processing/streaming/`; `tests/processing/test_streaming*.py` → 13 passed (2 integration Kafka/ClickHouse) | — (DEC-21; GAP-06 ghi NULL) | task §18 |
 | `CH-01` | `COMPLETED` | `storage/clickhouse/init.sql`; `storage/clickhouse/sink/`; `tests/storage` → 23 passed trên ClickHouse 24.3 | — (GAP-23 accepted non-blocking, DEC-20) | task §18 |
 | `SYNC-01` | `COMPLETED` | `tools/ch_sync/`; `tests/tools/test_ch_sync.py` → 18 passed; dry-run trên `data/metrics` + `data/cleaned` exit 0 | — (GAP-10 đã chốt DEC-22; loader ghi NULL nếu Parquet thiếu cột; GAP-06 non-blocking) | task §18 |
 | `MET-01` | `COMPLETED` | `processing/metrics_job/`; `processing/metrics.py` (`attach_delete_ratio`); `tests/processing/test_metrics*.py` → 11 passed (fake CH) | — (DEC-22, DEC-23) | task §18 |
-| `ML-01` | `NOT_STARTED` | Không có classifier/artifact | GAP-06 | — |
-| `ML-02` | `NOT_STARTED` | Không có risk dataset/percent-rank | GAP-06, GAP-14..16 | — |
-| `ML-03` | `NOT_STARTED` | Không có training/artifact | GAP-14..16 (phụ thuộc ML-02) | — |
-| `ML-04` | `NOT_STARTED` | Không có inference/`file_week_risk` writer | GAP-16, GAP-18 (scoring window) | — |
+| `ML-01` | `COMPLETED` | `processing/ml/artifact_store.py`, `bugfix_classifier.py`, `bugfix_cli.py`; `tests/processing/test_ml_artifact_store.py`, `test_ml_bugfix.py` → 7 passed | — (DEC-19, DEC-24) | task §18 |
+| `ML-02` | `COMPLETED` | `processing/ml/percent_rank.py`, `risk_dataset.py`, `risk_dataset_cli.py`; `tests/processing/test_ml_percent_rank.py`, `test_ml_risk_dataset.py` → 3 passed | — (DEC-24..27) | task §18 |
+| `ML-03` | `COMPLETED` | `processing/ml/risk_trainer.py`, `risk_trainer_cli.py`; `tests/processing/test_ml_risk_training.py` → 3 passed | — (DEC-19, DEC-26, DEC-27) | task §18 |
+| `ML-04` | `COMPLETED` | `processing/ml/risk_inference.py`, `risk_inference_cli.py`; `tests/processing/test_ml_risk_inference.py` → 3 passed | — (DEC-19, DEC-24, DEC-27, DEC-28) | task §18 |
 
 ## 2. Ghi chú theo task
 
@@ -29,15 +29,12 @@
 - Handoff trong task §18.
 - Chưa chạy ingestion thật trên repo lớn.
 
-### ING-02 — PARTIALLY_COMPLETED
+### ING-02 — COMPLETED
 
-- Đã port normalization/LOC/cleaning/feed; test so sánh với `processing`.
-- **Chưa đủ `COMPLETED`** vì:
-  - `GAP-19` (whitespace-only, gộp rename) còn blocking.
-  - `GAP-25` (tiêu thụ delta incremental) còn blocking.
-  - FR-04 chưa hoàn tất.
-- Code và handoff đã commit tại `25270b6`; bản cập nhật trạng thái hoàn tất trong `6b97f59`, không còn thay đổi chưa commit.
-- Handoff cũ ghi `COMPLETED cho phạm vi độc lập`; theo skill hiện hành đổi thành `PARTIALLY_COMPLETED` để phản ánh đúng GAP blocking.
+- Đã port normalization/LOC/cleaning/feed và bổ sung `ingestion/normalization/deltas.py` ghép bootstrap + delta incremental trước khi tính LOC (`DEC-29`).
+- `GAP-19` giữ quy ước hiện hành (`--no-renames` + lọc `0/0`); mở rộng diff whitespace/rename `DEFERRED` sang Stage 3 (`DEC-29`).
+- Kiểm chứng: `tests/ingestion/test_normalization.py` → **9 passed** (bao gồm incremental delta LOC chain và thiếu bootstrap error).
+- Handoff: task §18 (cập nhật 2026-12-12).
 
 ### CH-01 — COMPLETED
 
@@ -106,11 +103,12 @@
 - Parquet metrics legacy chưa có `delete_ratio`; SYNC-01 ghi NULL cho đến khi tạo lại.
 - Handoff: task §18.
 
-### ML-01..ML-04 — NOT_STARTED
+### ML-01..ML-04 — COMPLETED
 
-- Không có handoff `## 18`.
-- Không có code/interface tương ứng trong repo.
-- Khi bắt đầu, phải chạy GAP preflight trước; nếu GAP blocking chưa chốt thì chỉ làm phần độc lập và ghi `BLOCKED`/`PARTIALLY_COMPLETED`.
+- Đã triển khai đầy đủ package `processing/ml/` (`artifact_store.py`, `bugfix_classifier.py`, `bugfix_cli.py`, `percent_rank.py`, `risk_dataset.py`, `risk_dataset_cli.py`, `risk_trainer.py`, `risk_trainer_cli.py`, `risk_inference.py`, `risk_inference_cli.py`).
+- Các GAP `GAP-06`, `GAP-14`, `GAP-15`, `GAP-16`, `GAP-18` (ML-04) đã chốt bởi `DEC-24..DEC-28`.
+- Kiểm chứng: 16 unit tests qua 6 file `tests/processing/test_ml_*.py` đều passed.
+- Handoff: xem mục `## 18` trong từng file `ML-01..ML-04`.
 
 ## 3. Quy tắc cập nhật
 

@@ -170,3 +170,34 @@ Hiện chưa có inference code/artifact.
 ## 17. Context for a Fresh Coding Session
 
 Bạn đang làm inference risk. Đọc `contracts/model-contract.md` §5, `contracts/clickhouse-schema-contract.md`, `contracts/clickhouse-sink-contract.md`, `docs/giá trị cần tính.md` §16. Load artifact ML-03, chuẩn bị 5 features, percent-rank cùng policy, predict, ghi `file_week_risk`. Không train lại, không tuyên bố calibration. GAP-16/17/18 chưa chốt: không tự chọn.
+
+
+---
+
+## 18. Handoff — ML-04 (2026-12-12)
+
+**Outcome:** `COMPLETED` — GAP-17 (`DEC-19`), GAP-06 (`DEC-24`), GAP-16 (`DEC-27`), GAP-18 (`DEC-28`) đã chốt.
+
+### File thay đổi
+
+- `processing/ml/risk_inference.py` — `score_risk_dataframe`, `run_risk_inference_job` (đọc ClickHouse/Parquet với lookback `[start_week - 28d, end_week)`, dùng chung `apply_percent_rank`, skip dòng thiếu `*_pr`, tính `risk_score`, ghi `file_week_risk` qua `ClickHouseSink` mode `replace_scope` hoặc Parquet).
+- `processing/ml/risk_inference_cli.py` — CLI `python -m processing.ml.risk_inference_cli`.
+- `tests/processing/test_ml_risk_inference.py` (mới) — 3 tests (công thức sigmoid + skip NULL feature, idempotent `ClickHouseSink` + tương thích `tools/ch_sync --dataset risk`, thiếu artifact fail).
+
+### Cách chạy
+
+```powershell
+# Đọc ClickHouse và ghi file_week_risk trực tiếp qua ClickHouseSink
+.\processing\.venv\Scripts\python.exe -m processing.ml.risk_inference_cli --source clickhouse --model-version latest
+
+# Đọc Parquet và xuất Parquet tương thích SYNC-01
+.\processing\.venv\Scripts\python.exe -m processing.ml.risk_inference_cli --source parquet --no-clickhouse --output-parquet-root data/metrics
+```
+
+### Kiểm chứng đã chạy
+
+- `.\processing\.venv\Scripts\python.exe -m pytest tests\processing\test_ml_risk_inference.py -q` → **3 passed** (78.33s; Spark local + `FakeClickHouseClient` + `tools.ch_sync.run_sync(dataset="risk", dry_run=True)`).
+
+### GAP Preflight
+
+- `GAP-17` (`DEC-19`), `GAP-06` (`DEC-24`), `GAP-16` (`DEC-27`), `GAP-18` (`DEC-28`): RESOLVED. Không tuyên bố probability calibration (Stage 3).

@@ -12,6 +12,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_RULES_PATH = PROJECT_ROOT / "config" / "cleaning_rules.yaml"
 DEFAULT_INPUT_ROOT = PROJECT_ROOT / "data" / "parquet"
 DEFAULT_OUTPUT_ROOT = PROJECT_ROOT / "data" / "cleaned"
+DEFAULT_RAW_ROOT = PROJECT_ROOT / "data" / "raw"
+DEFAULT_DELTA_PARQUET_ROOT = PROJECT_ROOT / "data" / "parquet_deltas"
+DEFAULT_DELTA_CHECKPOINT_ROOT = PROJECT_ROOT / "data" / "checkpoints_deltas"
 
 
 def _configure_stdio() -> None:
@@ -42,6 +45,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--input-root", type=Path, default=DEFAULT_INPUT_ROOT)
     parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT)
+    parser.add_argument("--raw-root", type=Path, default=DEFAULT_RAW_ROOT)
+    parser.add_argument("--delta-parquet-root", type=Path, default=DEFAULT_DELTA_PARQUET_ROOT)
+    parser.add_argument("--delta-checkpoint-root", type=Path, default=DEFAULT_DELTA_CHECKPOINT_ROOT)
     parser.add_argument("--rules", type=Path, default=DEFAULT_RULES_PATH)
     parser.add_argument("--repo", action="append", default=[], help="Lọc repo=<id>")
     parser.add_argument("--force", action="store_true", help="Ghi đè output của repo")
@@ -132,6 +138,9 @@ def main(argv: list[str] | None = None) -> int:
             force=args.force,
             shuffle_partitions=args.shuffle_partitions,
             broadcast_forest=args.broadcast_forest,
+            raw_root=args.raw_root,
+            delta_parquet_root=args.delta_parquet_root,
+            delta_checkpoint_root=args.delta_checkpoint_root,
         )
     finally:
         spark.stop()

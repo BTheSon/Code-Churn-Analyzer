@@ -178,3 +178,30 @@ Hiện chưa có training code/artifact.
 ## 17. Context for a Fresh Coding Session
 
 Bạn đang train risk model. Đọc `contracts/model-contract.md` §4, `docs/giá trị cần tính.md` §15–18, `docs/ghi_chu_ky_thuat.md` §5.4. Dùng dataset ML-02, LR MLlib, class weight, split theo thời gian. Lưu artifact ngoài ClickHouse; `model_version` do bạn sinh nhưng phải theo contract. Không đánh giá chất lượng/không tuyên bố pass Stage 3; chỉ cung cấp hook.
+
+
+---
+
+## 18. Handoff — ML-03 (2026-12-12)
+
+**Outcome:** `COMPLETED` — GAP-17 (`DEC-19`), GAP-15 (`DEC-26`), GAP-16 (`DEC-27`) đã chốt.
+
+### File thay đổi
+
+- `processing/ml/risk_trainer.py` — `train_risk_model`, `evaluate_risk_predictions`, `precision_at_k`, `spearman_rank_correlation`.
+- `processing/ml/risk_trainer_cli.py` — CLI `python -m processing.ml.risk_trainer_cli`.
+- `tests/processing/test_ml_risk_training.py` (mới) — 3 tests (reproducibility, evaluation hooks + baseline `churn_abs`, temporal leakage & schema validation).
+
+### Cách chạy
+
+```powershell
+.\processing\.venv\Scripts\python.exe -m processing.ml.risk_trainer_cli --dataset-path data/ml_datasets/risk/risk_ds_v1 --models-root data/models
+```
+
+### Kiểm chứng đã chạy
+
+- `.\processing\.venv\Scripts\python.exe -m pytest tests\processing\test_ml_risk_training.py -q` → **3 passed** (67.01s).
+
+### GAP Preflight
+
+- `GAP-17` (`DEC-19`), `GAP-15` (`DEC-26`), `GAP-16` (`DEC-27`): RESOLVED. Đánh giá chất lượng model thuộc Stage 3 (`DEC-03`).

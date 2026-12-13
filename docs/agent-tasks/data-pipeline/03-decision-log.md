@@ -270,6 +270,58 @@
 - **Ảnh hưởng:** MET-01; `metrics-contract.md` §5; `clickhouse-sink-contract` (replace_scope).
 - **GAP-18:** phần MET-01 được xem là resolved; STR-01 đã resolved bởi DEC-21.
 
+### DEC-24 — Lưu trữ và truyền nhãn `is_bugfix` (GAP-06)
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** không thêm bảng mới vào ClickHouse, không sửa 5 bảng phân tích và không sửa `STR-01`.
+  - `ML-01` inference xuất nhãn cấp commit ra Parquet ngoài ClickHouse tại `data/labels/commit_labels/` (partition theo `repo`; cột: `repo`, `commit_hash`, `committed_at`, `is_bugfix`, `probability`, `model_version`, `updated_at`), đồng thời cung cấp interface `BugfixClassifier`.
+  - `ML-02` và `ML-04` xác định `is_bugfix` theo `(repo, commit_hash)` bằng `coalesce(file_changes.is_bugfix, commit_labels.is_bugfix)` khi có `data/labels/commit_labels`. Nếu cả hai đều `NULL`, không tính là bugfix và ghi số lượng vào metadata/log.
+- **Nguồn:** người dùng chốt ngày 2026-12-12 (ưu tiên hạn chế thay đổi DDL/tài liệu DB).
+- **Ảnh hưởng:** ML-01, ML-02, ML-04; `model-contract.md` §2.5.
+
+### DEC-25 — Đơn vị `recent_bugfix_frequency` (GAP-14)
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** `recent_bugfix_frequency(f, W)` đếm số commit sửa lỗi duy nhất (`COUNT(DISTINCT commit_hash)`) chạm file `f` với `is_bugfix = True` trong cửa sổ `[W - 4 tuần, W - 1 tuần]` (`[W - 28 ngày, W - 7 ngày]`). Hỗ trợ tham số cấu hình `count_mode` (mặc định `"distinct_commits"`). File chưa có bugfix trong cửa sổ nhận `0`.
+- **Nguồn:** người dùng chốt ngày 2026-12-12.
+- **Ảnh hưởng:** ML-02, ML-04; `model-contract.md` §3.3.
+
+### DEC-26 — Mẫu thiếu cửa sổ tương lai 4 tuần (GAP-15)
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** mẫu ở tuần `W` có `label_complete = True` khi `W + 28 ngày <= max_observed_week(repo)`; khi đó `label = 1` nếu có ít nhất 1 commit `is_bugfix = True` chạm file trong `[W + 7 ngày, W + 28 ngày]`, ngược lại `0`. Khi `W + 28 ngày > max_observed_week(repo)`, giữ dòng trong dataset `ML-02` với `label_complete = False` và `label = NULL` (không gán `0` giả). `ML-03` chỉ lọc `label_complete == True` để train/val/test.
+- **Nguồn:** người dùng chốt ngày 2026-12-12.
+- **Ảnh hưởng:** ML-02, ML-03; `model-contract.md` §3.4.
+
+### DEC-27 — Quy tắc `percent_rank`, tie, `N=1` và feature `NULL` (GAP-16)
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:**
+  - Tập tham chiếu xếp hạng: theo từng `(repo, week_start)` trên các giá trị `NOT NULL` của từng feature (tránh temporal leakage và đồng nhất giữa `ML-02` và `ML-04`).
+  - Công thức: với `N_valid` là số mẫu `NOT NULL` của feature trong `(repo, week_start)`:
+    - Feature `NULL` → `*_pr = NULL`.
+    - `N_valid <= 1` → `*_pr = 0.0`.
+    - `N_valid > 1`: mặc định `tie_policy = "average"` dùng hạng trung bình `avg_rank = min_rank + (tie_count - 1) / 2.0`, `percent_rank = (avg_rank - 1.0) / (N_valid - 1.0)` ∈ `[0.0, 1.0]` (hỗ trợ cấu hình `"average" | "min" | "max"`).
+  - Dòng thiếu bất kỳ feature bắt buộc nào (`any *_pr IS NULL`) được giữ trong `ML-02` nhưng bỏ qua không train/score ở `ML-03` và `ML-04`, kèm thống kê số dòng bị skip.
+- **Nguồn:** người dùng chốt ngày 2026-12-12.
+- **Ảnh hưởng:** ML-02, ML-03, ML-04; `model-contract.md` §3.5, §5.2.
+
+### DEC-28 — Scoring window và late event cho ML-04 (GAP-18)
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:** đồng bộ với `DEC-21` và `DEC-23`: không dùng watermark hay khóa tuần cứng. `ML-04` chấm điểm theo scope `(repo, week_start)` được yêu cầu và ghi `file_week_risk` qua `ClickHouseSink` mode `replace_scope` (và/hoặc Parquet `data/metrics/file_week_risk`). Khi có late event, chạy lại `MET-01` và `ML-04` trên tuần bị ảnh hưởng sẽ cập nhật idempotent.
+- **Nguồn:** người dùng chốt ngày 2026-12-12.
+- **Ảnh hưởng:** ML-04; `model-contract.md` §5.2; `GAP-18` đóng toàn phần.
+
+### DEC-29 — Whitespace/rename và tiêu thụ delta incremental cho ING-02 (GAP-19, GAP-25)
+
+- **Trạng thái:** CONFIRMED
+- **Nội dung:**
+  - **GAP-19:** giữ nguyên quy ước hiện hành (`--no-renames` xem rename là xóa path cũ + thêm path mới; lọc dòng `0/0`). Việc phân tích diff whitespace-only và ghép chuỗi đổi tên đánh dấu `DEFERRED` sang Stage 3 để không phá `history.raw`, checkpoint và schema Rust parser hiện có.
+  - **GAP-25:** `ING-02` đọc `data/raw/<repo_id>/extractor.state.json` (nếu có); với mỗi bản ghi `mode == "incremental"` có `raw_path` trong `runs[]`, gọi `churn-parser` xuất ra thư mục Parquet/checkpoint riêng theo `run_id` (`data/parquet_deltas/`), sau đó union `bootstrap Parquet + delta Parquet` và dedupe theo `(repo, commit_hash)` / `(repo, commit_hash, file_path)` trước khi dựng `number_forest` và tính `loc_after`. Nếu có delta incremental nhưng thiếu bootstrap lịch sử thì fail rõ.
+- **Nguồn:** người dùng chốt ngày 2026-12-12.
+- **Ảnh hưởng:** ING-02; `ingestion/normalization/`.
+
 ## 3. Quyết định bị thay thế
 
 | Quyết định | Nội dung cũ | Thay thế bởi | Lý do |
@@ -282,12 +334,8 @@
 
 | GAP | Nội dung | Đề xuất hiện tại | Trạng thái |
 |---|---|---|---|
-| GAP-06 | Label `is_bugfix` | Compacted topic / bảng CH / stream join | UNKNOWN |
-| GAP-14 | `recent_bugfix_frequency` | Đếm commit sửa lỗi distinct | PROPOSED |
-| GAP-15 | Mẫu thiếu cửa sổ tương lai | Loại mẫu + cờ `label_complete` | PROPOSED |
-| GAP-16 | Percent-rank | `(rank-1)/(N-1)`, tie trung bình | PROPOSED |
-| GAP-19 | Whitespace/rename | Chưa chọn | UNKNOWN |
-| GAP-25 | Cách ING-02 tiêu thụ delta | Ghép bootstrap + delta trước LOC, dùng manifest `runs[]` | UNKNOWN |
+| GAP-19 (Stage 3) | Diff whitespace-only và gộp chuỗi rename | Giữ `--no-renames` + lọc `0/0` ở hiện tại (`DEC-29`) | DEFERRED (Stage 3) |
+| GAP-24 | Spark runtime/compose | Chạy local theo `processing/spark.py` | DEFERRED (Stage 3) |
 
 ## 5. Quy tắc ghi quyết định mới
 
