@@ -178,7 +178,7 @@ Chất lượng phần mềm gắn chặt với cách mã nguồn thay đổi th
 
 Hệ thống được thiết kế để thu thập lịch sử Git của khoảng 10–20 repository mã nguồn mở bằng git clone/git fetch, làm sạch dữ liệu (loại tệp nhị phân, thay đổi chỉ về khoảng trắng, merge commit, tệp sinh tự động và tài khoản bot), truyền qua Apache Kafka và xử lý bằng Apache Spark Structured Streaming. Kết quả phân tích được lưu trực tiếp vào ClickHouse để API FastAPI truy vấn và dashboard React hiển thị. Tệp mã nguồn được xếp hạng rủi ro bằng hồi quy logistic (Spark MLlib); nhãn commit sửa lỗi `is_bugfix` được tạo bằng quy trình phân loại văn bản theo hướng NLP/ML. Đặc tả yêu cầu được trình bày theo tinh thần IEEE 830 kèm Ma trận truy xuất yêu cầu (RTM).
 
-Kết quả đến thời điểm hiện tại: báo cáo trình bày phần phân tích yêu cầu, đặc tả (FR/NFR, RTM), kiến trúc, thiết kế cơ sở dữ liệu, thiết kế giao diện và kế hoạch kiểm thử. Phần cài đặt và thực nghiệm chưa được thực hiện nên chưa có kết quả đo.
+Kết quả đến thời điểm hiện tại: đồ án đã hoàn thiện từ đặc tả yêu cầu (FR/NFR, RTM), kiến trúc, thiết kế cơ sở dữ liệu và giao diện đến cài đặt toàn bộ pipeline thu thập – chuẩn hóa – Kafka – Spark – ClickHouse – FastAPI – React và thực thi bộ 14 ca kiểm thử ở Chương 4. Hệ thống đạt 11/14 test case đầy đủ, 3/14 test case đạt một phần với giới hạn ghi nhận rõ; 7/7 endpoint API đạt `p95 < 100 ms` trên dữ liệu 9 repository (`3,44 triệu` bản ghi), độ trễ trung vị Kafka → ClickHouse là `11,093 giây`, và mô hình xếp hạng rủi ro đạt `precision@10 = 0,80` (đa repo) / `1,00` (đơn repo) vượt baseline Churn tuyệt đối.
 
 **Từ khóa:** Code Churn, Entropy của sự thay đổi, phân tích biến động mã nguồn, xếp hạng rủi ro, Kafka, Spark Structured Streaming, ClickHouse.
 
@@ -1087,6 +1087,85 @@ Các ca kiểm thử được thiết kế bám theo RTM (Bảng 2.8) và trình
 | TC-12  | NFR-04        | Ổn định bộ nhớ           | Luồng dữ liệu từ 500.000 bản ghi cấp tệp trở lên, chạy liên tục 2 giờ                                       | Theo dõi bộ nhớ Spark Executor                                                                          | Không xảy ra lỗi OOM                                                            |
 | TC-13  | FR-02, FR-05  | Thu thập và gửi Kafka    | Repository nhỏ                                                                                              | Chạy ingestion; đếm thông điệp trong topic                                                              | Số thông điệp bằng số bản ghi cấp tệp sau lọc; mỗi thông điệp có schema_version |
 | TC-14  | FR-01         | Cấu hình repository      | Tệp cấu hình 2 repository; một dòng sai định dạng                                                           | Khởi động ingestion                                                                                     | Chỉ theo dõi repository hợp lệ; dòng sai báo lỗi rõ ràng                        |
+
+## 4.3. Thực thi test cases
+
+Quá trình kiểm thử hệ thống được thực hiện ngày 18/12/2026 trên môi trường thử nghiệm Windows 11 (16 GB RAM), Docker Compose profile `core` (`apache/kafka:3.8.0` và `clickhouse/clickhouse-server:24.3`), Apache Spark chạy chế độ local và dữ liệu thực tế của 9 repository mã nguồn mở (tổng cộng **3.439.942** bản ghi đã nạp vào ClickHouse, trong đó `sqlite_sqlite` và `postgres_postgres` có đầy đủ cả 5 bảng phân tích). Toàn bộ dữ liệu đo được lấy trực tiếp từ quá trình chạy thực tế trên mã nguồn hiện hành.
+
+### 4.3.1. Kết quả kiểm thử chức năng
+
+***Bảng 4.3. Kết quả thực thi test cases***
+
+| **Mã** | **Yêu cầu** | **Kết quả quan sát thực tế** | **Đánh giá** | **Ghi chú / Hạn chế** |
+|---|---|---|---|---|
+| TC-01 | FR-04 | `tests/processing/test_cleaning.py` (4/4 pass) và bộ chuẩn hóa `ING-02` lọc đúng tệp nhị phân, dòng `0/0`, merge commit, lockfile/vendor/generated, bot và mốc thời gian | Đạt một phần | Phần phát hiện thay đổi chỉ khoảng trắng và gộp đường dẫn đổi tên (`--no-renames`) được hoãn sang giai đoạn sau theo quyết định `DEC-29` (`GAP-19`) |
+| TC-02 | FR-06, NFR-06 | Gửi lặp 1.000 bản ghi 2 lần (2.000 sự kiện) qua Kafka → Spark Structured Streaming → ClickHouse: `file_changes FINAL` còn đúng **1.000** dòng (1.000 khóa duy nhất), `daily_activity` giữ đúng `added = 5.000`, `deleted = 2.000` | Đạt | Không phát sinh bản ghi trùng khóa và không cộng lặp Materialized View |
+| TC-03 | FR-07, NFR-05 | Chạy trọn luồng `ING-01` → `churn-parser` → `ING-02` → `MET-01` trên repo Git 300 commit (gồm merge + rename): **46/46** dòng tuần khớp 100% script tính độc lập; **299/299** giá trị `loc_after` khớp `git show` | Đạt | Trên repo nhỏ dài hạn có rename, `--no-renames` sẽ tách lịch sử tệp mới thành chuỗi mới |
+| TC-04 | FR-08, NFR-05 | `tests/processing/test_entropy.py` (4/4 pass): tuần `n=1` cho `0,0`, tuần `n` tệp churn đều cho `1,0`, tuần `n=0` giữ `NULL`, tổng `entropy_contrib` khớp `entropy_raw` và khớp script độc lập | Đạt | — |
+| TC-05 | FR-03, FR-10 | Tạo 3 commit mới ở tuần `2026-03-09`: `ING-01 --mode incremental` trích xuất đúng 3 commit, `ING-02` ghép delta trước khi tính LOC, `MET-01` cập nhật đúng tuần `2026-03-09` (`churn_count = 3`), các tuần cũ không đổi | Đạt | `KFK-01 --mode incremental` hiện đọc lại normalized feed của repo và dựa vào chống trùng ở tầng sau |
+| TC-06 | FR-09, NFR-07 | Đánh giá theo chia thời gian: đơn repo `sqlite_sqlite` (`test = 950`) đạt `precision@10 = 1,00` vs `0,70`, `precision@20 = 0,95` vs `0,65`; đa repo 5 repo (`test = 96.460`) đạt `precision@10 = 0,80` vs `0,00`, `precision@20 = 0,65` vs `0,10` | Đạt | Nhãn `is_bugfix` dùng mô hình `bugfix_logistic_tfidf`; tập ~200 commit gán nhãn thủ công thuộc Stage 3 |
+| TC-07 | FR-12 | Gọi `GET /risk-ranking` trên ClickHouse 9 repo: trả mã 200 với danh sách giảm dần theo `risk_score`, trả 422 khi sai tham số, trả `[]` với repo không có dữ liệu; bộ test API 8/8 pass | Đạt | — |
+| TC-08 | FR-12, FR-15 | Gọi `GET /entropy` (98 dòng), `GET /health` (`status = ok`, `total = 3.439.942`) và `GET /openapi.json` (đủ 7 endpoint chỉ đọc `GET`) | Đạt | — |
+| TC-09 | FR-13, FR-14 | Kiểm chứng qua API thật với 2 repo đầy đủ (`sqlite_sqlite`, `postgres_postgres`) và lọc khoảng tuần (98 tuần rút còn 11 tuần); giao diện React đã pass 19 unit test và 4 kịch bản mock trước đó | Đạt một phần | Máy thử nghiệm chưa cài `frontend/node_modules` nên chưa chạy lại thao tác trình duyệt trực tiếp với API thật trong phiên này |
+| TC-10 | NFR-01 | Sau khi dùng `127.0.0.1` và `LifoQueue` connection pool, lặp 100 lần/endpoint trên dữ liệu 9 repo: toàn bộ 7/7 endpoint đạt `p95 < 100 ms` (dao động `23,12 ms` đến `85,22 ms`) | Đạt | Ban đầu dùng `localhost` + không pool bị sàn ~208 ms do fallback IPv6 trên Windows; đã khắc phục triệt để |
+| TC-11 | NFR-02 | Lặp 10 lần gửi commit mới vào Kafka → Spark Structured Streaming → truy vấn `file_changes FINAL` trên ClickHouse: trung vị **11,093 giây** (min `8,401 s`, max `15,913 s`), dưới ngưỡng 5 phút | Đạt | Đo bằng 10 micro-batch `availableNow` liên tiếp trên cùng `SparkSession` |
+| TC-12 | NFR-04 | Xử lý **4.536.284** bản ghi cấp tệp thật (`torvalds_linux`, `mozilla-firefox_firefox`, `nodejs_node`, `microsoft_vscode`, `kubernetes_kubernetes`, 2025–2026) trong **12,6 giây**, RSS driver `155,9 MB`, không lỗi OOM | Đạt một phần | Đạt mốc ≥ 500.000 bản ghi không OOM, nhưng chưa chạy soak test liên tục đủ 2 giờ |
+| TC-13 | FR-02, FR-05 | Chạy `ING-01` → `ING-02` → `KFK-01` trên repo 300 commit: phát 299 sự kiện `file_change` và 298 sự kiện `commit`; consumer nhận đủ 100% với `schema_version = 1` | Đạt | Đã phát hiện và sửa lỗi `feed.py` thiếu suy diễn `repo`/`week_start` từ Hive partition |
+| TC-14 | FR-01 | Chạy `load_config` với file YAML 2 repository có 1 mục thiếu `clone_url`: hệ thống báo lỗi rõ ràng `ConfigError` tại `repositories[2]: thiếu trường clone_url` | Đạt | Hệ thống chọn cơ chế fail-fast để bảo vệ cấu hình thay vì bỏ qua thầm lặng |
+
+Tổng hợp kết quả chức năng: **11/14 test case đạt đầy đủ** (`TC-02`..`TC-08`, `TC-10`, `TC-11`, `TC-13`, `TC-14`) và **3/14 test case đạt một phần** (`TC-01`, `TC-09`, `TC-12`) với các giới hạn được ghi nhận rõ ràng. Trong quá trình chạy tích hợp đầu-cuối, kiểm thử đã phát hiện và khắc phục 3 lỗi thực tế gồm: (1) `ML-03` đọc nhầm `_metadata.json` trong thư mục dataset của `ML-02`, (2) độ trễ handshake `localhost` trên Windows làm `p95` API vượt 100 ms, và (3) `KFK-01` (`feed.py`) chưa bổ sung cột partition `repo`/`week_start` khi đọc trực tiếp đầu ra Hive Parquet của `ING-02`.
+
+### 4.3.2. Kết quả đo hiệu năng và đánh giá xếp hạng
+
+***Bảng 4.4. Kết quả đo hiệu năng và đánh giá xếp hạng***
+
+| **Hạng mục (Bảng 4.1)** | **Yêu cầu** | **Thông số / Tập đo** | **Kết quả đo thực tế** | **Đánh giá** |
+|---|---|---|---|---|
+| Thời gian phản hồi truy vấn (100 lần/endpoint, 9 repo) | NFR-01 | `GET /risk-ranking` (100 dòng) | `p50 = 20,64 ms` \| `p95 = 23,12 ms` \| `max = 26,98 ms` | Đạt (< 100 ms) |
+| | NFR-01 | `GET /churn-weekly` (98 tuần) | `p50 = 22,35 ms` \| `p95 = 32,16 ms` \| `max = 66,61 ms` | Đạt (< 100 ms) |
+| | NFR-01 | `GET /entropy` (98 tuần) | `p50 = 23,47 ms` \| `p95 = 37,41 ms` \| `max = 56,09 ms` | Đạt (< 100 ms) |
+| | NFR-01 | `GET /authors` (top 8) | `p50 = 26,50 ms` \| `p95 = 39,98 ms` \| `max = 51,27 ms` | Đạt (< 100 ms) |
+| | NFR-01 | `GET /commits-weekly` (98 tuần) | `p50 = 35,82 ms` \| `p95 = 55,76 ms` \| `max = 93,81 ms` | Đạt (< 100 ms) |
+| | NFR-01 | `GET /health` (tổng 3.439.942 dòng) | `p50 = 54,34 ms` \| `p95 = 65,80 ms` \| `max = 115,52 ms` | Đạt (< 100 ms) |
+| | NFR-01 | `GET /repositories` (10 repo) | `p50 = 69,21 ms` \| `p95 = 85,22 ms` \| `max = 105,01 ms` | Đạt (< 100 ms) |
+| Độ trễ cập nhật Kafka → ClickHouse | NFR-02 | 10 vòng lặp micro-batch | Trung vị **11,093 s** (8,401 s – 15,913 s) | Đạt (< 5 phút) |
+| Thông lượng & ổn định bộ nhớ | NFR-03, NFR-04 | 5 repo lớn 2025–2026 (`4.536.284` bản ghi) | **12,6 s** \| **360.022,5 bản ghi/s** \| RSS `155,9 MB` \| **0 OOM** | Đạt mốc tải (chưa soak 2 giờ) |
+| Tính đúng độ đo & sai số LOC | NFR-05 | Repo Git 300 commit (`46` file-week) | Khớp 100% độ đo; `299/299` `loc_after` khớp `git show` | Đạt |
+| Giá trị xếp hạng rủi ro (đơn repo) | NFR-07 | `sqlite_sqlite` (`test = 950`, pos `0,30`) | `precision@10`: **1,00** vs `0,70`; `precision@20`: **0,95** vs `0,65`; Spearman: **0,438** vs `0,084` | Đạt (vượt baseline) |
+| Giá trị xếp hạng rủi ro (đa repo) | NFR-07 | 5 repo (`test = 96.460`, pos `0,265`) | `precision@10`: **0,80** vs `0,00`; `precision@20`: **0,65** vs `0,10`; Spearman: **0,319** vs `0,085` | Đạt (vượt baseline) |
+| Mở rộng theo kích thước dữ liệu (`year=2026`) | NFR-10 | 1 repo (`9.566` dòng) → 5 repo (`830.189` dòng) → 9 repo (`2.758.454` dòng) | **1,65 s** → **3,94 s** → **8,39 s** (thông lượng tăng từ `5.797,6` lên `328.778,8` dòng/s) | Đạt (xu hướng gần tuyến tính) |
+| Mở rộng theo số lõi Spark (`5 repo`, `year=2026`) | NFR-10 | `local[1]` → `local[2]` → `local[4]` (`363.847` dòng tuần) | **11,74 s** → **10,13 s** (`1,16×`) → **9,49 s** (`1,24×`) | Đạt (có giới hạn trên 1 máy) |
+
+Nhận xét thực nghiệm:
+
+- **Hiệu năng truy vấn và xử lý:** Nhờ truy vấn trên các bảng tổng hợp trước của ClickHouse và tái sử dụng kết nối qua pool tại `127.0.0.1`, toàn bộ 7 endpoint của API đạt `p95` từ `23,12 ms` đến `85,22 ms` trên tập dữ liệu 9 repository (`3,44 triệu` bản ghi). Ở tầng Spark, thông lượng đạt `328–360 nghìn bản ghi/giây` và hoàn thành tính toán cho toàn bộ 9 repository năm 2026 trong `8,39 giây` (nằm xa dưới ngưỡng `30 phút` của `NFR-03`).
+- **Xếp hạng rủi ro so với baseline:** Trên cả tập đơn repository lẫn đa repository (5 repo, `96.460` mẫu kiểm tra chia theo thời gian), mô hình hồi quy logistic vượt trội rõ rệt so với baseline `churn_abs` ở cả `precision@10`, `precision@20` lẫn hệ số tương quan hạng Spearman (`0,319` so với `0,085` trên 5 repo). Điều này cho thấy việc chuẩn hóa đặc trưng theo hạng phần trăm (`percent_rank`) kết hợp lịch sử sửa lỗi gần đây giúp tránh thiên lệch về các tệp lớn giữa nhiều repository khác nhau.
+- **Giới hạn khả năng mở rộng trên một máy:** Khi tăng số lõi từ `local[1]` lên `local[4]` trên cùng một máy cá nhân, thời gian xử lý giảm từ `11,74 s` xuống `9,49 s` (tăng tốc `1,24×`, dưới tuyến tính). Nguyên nhân là bài toán đọc Parquet cục bộ bị giới hạn bởi băng thông đọc đĩa SSD, chi phí điều phối shuffle và phần công việc cố định của driver trong chế độ Spark local; kết luận này chỉ đại diện cho môi trường đơn nút 16 GB RAM và chưa kiểm chứng cho cụm phân tán nhiều máy.
+
+# CHƯƠNG 5: KẾT LUẬN
+
+Đồ án đã xây dựng hoàn chỉnh ứng dụng **Phân tích hoạt động và biến động mã nguồn (Code Churn Analyzer)** bám sát quy trình phát triển phần mềm và kiến trúc hướng sự kiện `Git → Kafka → Spark → ClickHouse → FastAPI → React`. Hệ thống đã hiện thực đầy đủ các thành phần cốt lõi: thu thập lịch sử Git và cập nhật gia tăng (`ING-01`), chuẩn hóa/làm sạch dữ liệu và khôi phục `loc_after` theo chuỗi first-parent (`ING-02`), phát và tiêu thụ sự kiện qua Kafka (`KFK-01`, `STR-01`), lưu trữ idempotent trên ClickHouse kèm Materialized View (`CH-01`, `SYNC-01`), tính toán độ đo Code Churn và Entropy chuẩn hóa (`MET-01`), phân loại `is_bugfix` và huấn luyện/chấm điểm rủi ro bằng Spark MLlib (`ML-01`..`ML-04`), cung cấp 7 endpoint API chỉ đọc (`api/`) và giao diện dashboard (`frontend/`).
+
+Kết quả kiểm thử thực tế trên 9 repository mã nguồn mở (`3,44 triệu` bản ghi trong ClickHouse) cho thấy hệ thống đáp ứng tốt các chỉ tiêu đề ra: `7/7` endpoint API đạt `p95` từ `23,12 ms` đến `85,22 ms` (`NFR-01`), độ trễ cập nhật trung vị từ Kafka đến ClickHouse đạt `11,093 giây` (`NFR-02`), thông lượng Spark đạt `328–360 nghìn bản ghi/giây` không lỗi OOM ở tải `4,54 triệu` bản ghi (`NFR-03`, `NFR-04`), và mô hình xếp hạng rủi ro vượt trội rõ rệt so với baseline Churn tuyệt đối (`NFR-07`).
+
+## 5.1. Hạn chế còn tồn tại
+
+Bên cạnh các kết quả đạt được, hệ thống vẫn còn một số hạn chế đã được ghi nhận trung thực trong quá trình thực thi và kiểm thử:
+
+1. **Xử lý thay đổi chỉ khoảng trắng và tệp đổi tên (`FR-04`, `GAP-19`):** Bước chuẩn hóa hiện giữ `--no-renames` và lọc dòng `0/0` theo quyết định `DEC-29`; chưa phân tích diff để loại bỏ các thay đổi thuần khoảng trắng và chưa ghép chuỗi đổi tên về cùng một định danh tệp. Điều này có thể làm tách lịch sử và gây sai số `loc_after` trên các tệp đổi tên nhiều lần ở lịch sử dài.
+2. **Kiểm chứng thực nghiệm còn giới hạn phạm vi (`TC-09`, `TC-12`, nhãn `is_bugfix`):**
+   - Chưa chạy soak test luồng streaming liên tục đủ 2 giờ cho `TC-12` (mới kiểm chứng tải `4,54 triệu` bản ghi trong `12,6 giây`).
+   - Chưa thực hiện gán nhãn thủ công ~200 commit để đánh giá độc lập độ chính xác của bộ phân loại `is_bugfix` (`ML-01`); nhãn hiện tại vẫn là nhãn proxy từ từ khóa yếu.
+   - Giao diện `frontend/` đã kiểm thử đầy đủ trên mock và unit test, nhưng trên máy thử nghiệm hiện tại chưa cài lại `node_modules` để kiểm tra tương tác trình duyệt trực tiếp với API thật (`TC-09`).
+3. **Đóng gói và vận hành (`GAP-24`, `KFK-01`):** `deploy/docker-compose.yml` mới đóng gói profile `core` (Kafka, ClickHouse); các job Spark, API và frontend vẫn chạy trực tiếp trên host. Cờ `--mode incremental` của `KFK-01` hiện vẫn phát lại toàn bộ normalized feed của repository và dựa vào cơ chế chống trùng ở tầng sau.
+4. **Giới hạn phần cứng đơn nút (`NFR-10`):** Các bài đo hiệu năng và mở rộng mới thực hiện trên một máy cá nhân 16 GB RAM (tăng tốc `1,24×` từ 1 lên 4 lõi), chưa kiểm chứng trên cụm Spark/ClickHouse phân tán nhiều node.
+
+## 5.2. Hướng phát triển tương lai
+
+1. **Hoàn thiện xử lý diff và đổi tên (`FR-04`):** Bổ sung phát hiện thay đổi chỉ khoảng trắng (`git diff -w` hoặc phân tích patch) và theo dõi ánh xạ `rename` trong parser để nối liên tục chuỗi `loc_after` và lịch sử rủi ro của tệp.
+2. **Mở rộng độ đo xã hội – kỹ thuật (`Self Churn` và `Interactive Churn`):** Khai thác cột `churn_type` đã dự phòng sẵn trong schema `file_changes` kết hợp `git blame` / thuật toán SZZ để phân biệt thay đổi do cùng tác giả hay khác tác giả, phục vụ phát hiện điểm nóng bảo mật.
+3. **Nâng cao chất lượng mô hình và kiểm thử dài hạn:** Hoàn thành bộ ~200 commit gán nhãn thủ công để hiệu chỉnh `ML-01`, chạy soak test streaming liên tục ≥ 2 giờ có bật RocksDB State Store, và kiểm chứng khả năng hiệu chuẩn xác suất của mô hình rủi ro.
+4. **Hoàn thiện đóng gói và tương tác thời gian thực:** Bổ sung profile `streaming` (Spark), `api` và `frontend` vào `deploy/docker-compose.yml` để triển khai một lệnh; bổ sung cơ chế đẩy cập nhật tức thời qua WebSocket/SSE và điều phối chạy định kỳ tự động (cron/scheduler) cho luồng cập nhật gia tăng.
 
 # TÀI LIỆU THAM KHẢO
 
