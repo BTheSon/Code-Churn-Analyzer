@@ -520,7 +520,9 @@ def run_risk_dataset_job(
         "label_window_weeks": config.label_window_weeks,
         "buffer_weeks": config.buffer_weeks,
     }
-    meta_dest = config.metadata_path or (output_dir / "_metadata.json")
+    meta_dest = config.metadata_path or (
+        config.output_root / f"{config.dataset_version}_metadata.json"
+    )
     meta_dest.parent.mkdir(parents=True, exist_ok=True)
     meta_dest.write_text(json.dumps(meta_payload, ensure_ascii=False, indent=2), encoding="utf-8")
 

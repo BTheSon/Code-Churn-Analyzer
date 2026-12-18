@@ -65,7 +65,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         shuffle_partitions=4,
     )
     try:
-        df = spark.read.parquet(dataset_path.as_posix())
+        df = spark.read.option("pathGlobFilter", "*.parquet").parquet(dataset_path.as_posix())
         res = train_risk_model(spark, df, store, cfg)
         print(
             json.dumps(

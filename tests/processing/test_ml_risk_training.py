@@ -146,3 +146,25 @@ def test_leakage_and_empty_split_errors(spark, tmp_path: Path) -> None:
     # Thiếu cột bắt buộc
     with pytest.raises(RiskTrainingError, match="thiếu cột"):
         train_risk_model(spark, df.drop("churn_rel_pr"), store)
+
+
+def test_risk_trainer_cli_ignores_metadata_json_inside_parquet_dir(spark, tmp_path: Path) -> None:
+    from processing.ml.risk_trainer_cli import main as trainer_main
+
+    dataset_dir = tmp_path / "risk_ds"
+    _make_dataset_df(spark).write.mode("overwrite").parquet(dataset_dir.as_posix())
+    (dataset_dir / "_metadata.json").write_text('{"dataset_version": "ds_v1"}', encoding="utf-8")
+
+    models_root = tmp_path / "models"
+    exit_code = trainer_main(
+        [
+            "--dataset-path",
+            str(dataset_dir),
+            "--models-root",
+            str(models_root),
+            "--max-iter",
+            "20",
+        ]
+    )
+    assert exit_code == 0
+    assert (models_root / "risk_logistic").is_dir()
