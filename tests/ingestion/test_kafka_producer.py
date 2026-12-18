@@ -389,3 +389,19 @@ def test_cli_config_error_returns_two(tmp_path, monkeypatch):
         ]
     )
     assert code == 2
+
+
+def test_iter_sessions_fills_repo_and_week_from_hive_partition(tmp_path):
+    write_feed(tmp_path, [commit_row("c1")], [change_row("c1", "a.py")])
+    for dataset in ("commits", "file_changes"):
+        p = tmp_path / dataset / "repo=r1" / "year=2026" / "week_start=2026-01-05" / "part-0.parquet"
+        tbl = pq.read_table(p)
+        drop_cols = [c for c in ("repo", "week_start") if c in tbl.column_names]
+        pq.write_table(tbl.drop(drop_cols), p)
+
+    sessions = list(iter_sessions(tmp_path, ["r1"]))
+    assert len(sessions) == 1
+    assert sessions[0].repo_id == "r1"
+    assert sessions[0].commit["repo_id"] == "r1"
+    assert sessions[0].changes[0]["repo_id"] == "r1"
+    assert str(sessions[0].changes[0]["week_start"]) == "2026-01-05"

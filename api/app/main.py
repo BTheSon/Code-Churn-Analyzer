@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import queue
+import threading
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, TypeVar
 
@@ -62,16 +64,72 @@ app.add_middleware(
 )
 
 
-def _clickhouse_client():
+_POOL_LOCK = threading.Lock()
+_CLIENT_POOLS: dict[tuple[str, int, str, str, str], queue.LifoQueue] = {}
+
+
+def _client_cache_key() -> tuple[str, int, str, str, str]:
+    return (
+        os.getenv("CLICKHOUSE_HOST", "127.0.0.1"),
+        env_int("CLICKHOUSE_HTTP_PORT", 8123),
+        os.getenv("CLICKHOUSE_USER", "default"),
+        os.getenv("CLICKHOUSE_PASSWORD", ""),
+        os.getenv("CLICKHOUSE_DB", "default"),
+    )
+
+
+def _default_clickhouse_client():
+    host, port, username, password, database = _client_cache_key()
     return clickhouse_connect.get_client(
-        host=os.getenv("CLICKHOUSE_HOST", "localhost"),
-        port=env_int("CLICKHOUSE_HTTP_PORT", 8123),
-        username=os.getenv("CLICKHOUSE_USER", "default"),
-        password=os.getenv("CLICKHOUSE_PASSWORD", ""),
-        database=os.getenv("CLICKHOUSE_DB", "default"),
+        host=host,
+        port=port,
+        username=username,
+        password=password,
+        database=database,
         connect_timeout=env_float("CLICKHOUSE_CONNECT_TIMEOUT", 5.0),
         send_receive_timeout=env_float("CLICKHOUSE_QUERY_TIMEOUT", 10.0),
+        autogenerate_session_id=False,
     )
+
+
+_clickhouse_client = _default_clickhouse_client
+
+
+def _acquire_clickhouse_client() -> tuple[object, tuple[str, int, str, str, str] | None]:
+    if _clickhouse_client is not _default_clickhouse_client:
+        return _clickhouse_client(), None
+
+    key = _client_cache_key()
+    with _POOL_LOCK:
+        pool = _CLIENT_POOLS.setdefault(key, queue.LifoQueue(maxsize=16))
+    try:
+        return pool.get_nowait(), key
+    except queue.Empty:
+        return _default_clickhouse_client(), key
+
+
+def _release_clickhouse_client(
+    client: object,
+    key: tuple[str, int, str, str, str] | None,
+    *,
+    failed: bool,
+) -> None:
+    if key is None or failed:
+        try:
+            client.close()
+        except Exception:
+            pass
+        return
+
+    with _POOL_LOCK:
+        pool = _CLIENT_POOLS.setdefault(key, queue.LifoQueue(maxsize=16))
+    try:
+        pool.put_nowait(client)
+    except queue.Full:
+        try:
+            client.close()
+        except Exception:
+            pass
 
 
 def _read_pipeline_state(client) -> tuple[RecordCounts, datetime | None]:
@@ -80,24 +138,26 @@ def _read_pipeline_state(client) -> tuple[RecordCounts, datetime | None]:
 
 def _run_read_query(fn: Callable[[object], T]) -> T:
     try:
-        client = _clickhouse_client()
+        client, pool_key = _acquire_clickhouse_client()
     except Exception as exc:
         raise HTTPException(
             status_code=503,
             detail=f"Không thể kết nối ClickHouse: {type(exc).__name__}: {exc}",
         ) from exc
 
+    failed = False
     try:
         return fn(client)
     except HTTPException:
         raise
     except Exception as exc:
+        failed = True
         raise HTTPException(
             status_code=503,
             detail=f"Lỗi truy vấn ClickHouse: {type(exc).__name__}: {exc}",
         ) from exc
     finally:
-        client.close()
+        _release_clickhouse_client(client, pool_key, failed=failed)
 
 
 def _validate_repo(repo: str) -> str:
@@ -133,11 +193,15 @@ def health() -> HealthResponse | JSONResponse:
     stale_after_minutes = env_int("PIPELINE_STALE_AFTER_MINUTES", 30)
 
     try:
-        client = _clickhouse_client()
+        client, pool_key = _acquire_clickhouse_client()
+        failed = False
         try:
             counts, last_updated = _read_pipeline_state(client)
+        except Exception:
+            failed = True
+            raise
         finally:
-            client.close()
+            _release_clickhouse_client(client, pool_key, failed=failed)
     except Exception as exc:
         payload = HealthResponse(
             status="degraded",

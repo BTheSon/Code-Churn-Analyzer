@@ -117,6 +117,10 @@ def iter_sessions(
 
             commits: dict[tuple[str, str], dict] = {}
             for row in commit_rows:
+                if not row.get("repo"):
+                    row["repo"] = repo_id
+                if not row.get("week_start"):
+                    row["week_start"] = week_start
                 commit = commit_to_contract(row)
                 key = (commit["repo_id"], commit["commit_hash"])
                 if key in commits:
@@ -125,6 +129,10 @@ def iter_sessions(
 
             by_commit: dict[tuple[str, str], list[dict]] = {}
             for row in change_rows:
+                if not row.get("repo"):
+                    row["repo"] = repo_id
+                if not row.get("week_start"):
+                    row["week_start"] = week_start
                 change = file_change_to_contract(row)
                 key = (change["repo_id"], change["commit_hash"])
                 by_commit.setdefault(key, []).append(change)
