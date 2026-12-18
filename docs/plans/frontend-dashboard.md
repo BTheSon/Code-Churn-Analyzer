@@ -176,7 +176,7 @@ npx shadcn@latest add chart button card select table badge skeleton sheet separa
 - Cảnh báo build: bundle ~920 kB (Recharts) vượt ngưỡng 500 kB; chưa code-split vì phạm vi demo, ghi nhận để tối ưu sau.
 - Đã kiểm tra trực quan 4 kịch bản mock: normal, empty, error, stale; responsive ở ~940 px không tràn ngang.
 - File hướng dẫn chạy: `frontend/README.md`; biến môi trường mẫu: `frontend/.env.example`.
-- Hợp đồng API chi tiết: `docs/plans/frontend-api-contract.md` (PROPOSED, chờ chốt).
+- Hợp đồng API chi tiết: `docs/plans/frontend-api-contract.md` (CONFIRMED 2026-12-18).
 
 ## 8. Kiểm thử
 
@@ -192,8 +192,8 @@ npx shadcn@latest add chart button card select table badge skeleton sheet separa
 
 | Mã | Nội dung | Trạng thái |
 |---|---|---|
-| API-01 | Schema response 4 endpoint PROPOSED | đã chấp thuận hướng, chốt field khi viết docs API |
-| API-02 | `/risk-ranking` trả thêm 4 cột | PROPOSED, mapper chịu thiếu |
+| API-01 | Schema response 4 endpoint bổ sung | CONFIRMED (2026-12-18) |
+| API-02 | `/risk-ranking` trả thêm 4 cột | CONFIRMED (2026-12-18) |
 | DATA-01 | repo owner_name vs owner/name | UNRESOLVED, UI không đổi repoId |
 | DATA-02 | Ngưỡng 0.7 "rủi ro cao" | quy ước UI |
 | DATA-03 | Churn added/deleted từ daily_activity | nếu trống → empty, không suy diễn |

@@ -1,13 +1,13 @@
-# Hợp đồng API đọc dữ liệu — Frontend (PROPOSED)
+# Hợp đồng API đọc dữ liệu — Frontend (CONFIRMED)
 
-> **Trạng thái: PROPOSED / AWAITING_USER_DECISION.** Tài liệu này bổ sung hợp đồng
-> đọc dữ liệu cho dashboard, không thay thế SRS. Các endpoint `/entropy`,
-> `/risk-ranking`, `/health` đã có trong SRS; `/repositories`, `/churn-weekly`,
-> `/commits-weekly`, `/authors` là đề xuất theo FR-12.
+> **Trạng thái: CONFIRMED (2026-12-18).** Tài liệu này là hợp đồng đọc dữ liệu
+> đã chốt cho dashboard và Backend API (`api/`). Các endpoint `/entropy`,
+> `/risk-ranking`, `/health` bám theo SRS; `/repositories`, `/churn-weekly`,
+> `/commits-weekly`, `/authors` bổ sung theo FR-12.
 >
 > Nguồn dữ liệu tham chiếu: `storage/clickhouse/init.sql`,
 > `docs/agent-tasks/data-pipeline/contracts/clickhouse-schema-contract.md`.
-> UI hiện dùng mock qua adapter; khi chốt contract chỉ cần triển khai HTTP adapter.
+> UI hiện dùng mock qua adapter; khi chạy với API thật chỉ cần bật `VITE_DATA_SOURCE=api`.
 
 ## 1. Quy ước chung
 
@@ -25,8 +25,12 @@ Lỗi: HTTP 4xx/5xx kèm body `{ "detail": "..." }` (theo FastAPI). UI hiển th
 
 ## 2. GET /repositories
 
-Danh sách repository đang theo dõi. Nguồn đề xuất: cấu hình repo hoặc `SELECT DISTINCT repo`
-từ bảng phân tích.
+Danh sách repository đang theo dõi. Nguồn đã chốt (`API-05`): hợp nhất dữ liệu từ
+ClickHouse và `config/repos.yaml` — ưu tiên các repo thực sự có dữ liệu trong
+ClickHouse (sắp xếp theo `repo_id` tăng dần, kèm `earliest_week`, `latest_week`
+và ghép metadata `display_name`, `clone_url`, `description`, `enabled` từ
+`config/repos.yaml`); các repo có trong `config/repos.yaml` nhưng chưa nạp vào
+ClickHouse xuất hiện ở cuối danh sách với `earliest_week: null`, `latest_week: null`.
 
 ```json
 [
@@ -172,8 +176,8 @@ Tham số: `repo`, `from`, `to`, `limit` (mặc định 8).
 
 | Mã | Nội dung | Trạng thái |
 | --- | --- | --- |
-| API-01 | Tên/field chính xác của 4 endpoint PROPOSED | AWAITING_USER_DECISION |
-| API-02 | Có bọc response trong `{ items, meta }` không | AWAITING_USER_DECISION |
-| API-03 | `/risk-ranking` trả thêm 4 cột hay UI tự join ở endpoint khác | AWAITING_USER_DECISION |
-| API-04 | Phân trang server-side cho risk ranking | Chưa cần ở mock; ghi nhận |
-| API-05 | Repository list lấy từ config hay DISTINCT ClickHouse | AWAITING_USER_DECISION |
+| API-01 | Tên/field chính xác của 4 endpoint bổ sung | CONFIRMED (2026-12-18) — giữ đúng contract mục 2, 5, 6, 7 |
+| API-02 | Có bọc response trong `{ items, meta }` không | CONFIRMED (2026-12-18) — trả JSON array trực tiếp |
+| API-03 | `/risk-ranking` trả thêm 4 cột hay UI tự join ở endpoint khác | CONFIRMED (2026-12-18) — join `file_week_risk FINAL` + `file_week_metrics FINAL`, trả đủ 4 cột bổ sung |
+| API-04 | Phân trang server-side cho risk ranking | DEFERRED (chưa cần ở phạm vi hiện tại) |
+| API-05 | Repository list lấy từ config hay DISTINCT ClickHouse | CONFIRMED (2026-12-18) — hợp nhất ClickHouse (xếp trước) + `config/repos.yaml` (chưa nạp xếp cuối) |
