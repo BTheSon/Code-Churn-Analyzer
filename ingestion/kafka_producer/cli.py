@@ -28,7 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode",
         choices=("bootstrap", "incremental"),
         default="bootstrap",
-        help="bootstrap: toàn bộ feed; incremental: hiện đọc cùng feed (GAP-25)",
+        help="bootstrap: toàn bộ feed; incremental: hiện phát lại normalized feed của repo, dựa vào chống trùng ở consumer/sink",
     )
     parser.add_argument("--dry-run", action="store_true", help="Serialize và đếm event, không gửi Kafka")
     parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT, help="Thư mục normalized Parquet")
@@ -100,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
         config = _config_from_args(args)
         if args.mode == "incremental":
             logging.getLogger(__name__).warning(
-                "mode=incremental hiện đọc cùng normalized feed; delta incremental chưa chốt (GAP-25)"
+                "mode=incremental hiện phát lại normalized feed của repo và dựa vào chống trùng ở consumer/sink"
             )
 
         known = set(discover_repos(root))

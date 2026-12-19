@@ -145,7 +145,7 @@ export function PipelinePage() {
                 {formatRelativeTime(pipeline?.lastUpdated)}
               </span>
               <span className="text-[11px] text-muted-foreground">
-                {formatDateTime(pipeline?.lastUpdated)}
+                {formatDateTime(pipeline?.lastUpdated)} (UTC)
               </span>
             </div>
             <div className="flex flex-col gap-1">
@@ -163,7 +163,7 @@ export function PipelinePage() {
                 {formatRelativeTime(health.checkedAt)}
               </span>
               <span className="text-[11px] text-muted-foreground">
-                {formatDateTime(health.checkedAt)}
+                {formatDateTime(health.checkedAt)} (UTC)
               </span>
             </div>
           </CardContent>

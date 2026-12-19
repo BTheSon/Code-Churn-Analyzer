@@ -442,12 +442,10 @@ changes = load_normalized_file_changes(spark, output_root, repo_id)
 KFK-01 phải phát `commit` event trước các `file_change` event của cùng `commit_hash`; thứ tự
 event không dùng để tính LOC (LOC đã tính ở bước này).
 
-### 8.3. GAP còn mở
+### 8.3. Giới hạn đã biết
 
-- **GAP-19:** whitespace-only và gộp rename chưa chốt. Pipeline giữ `--no-renames` (rename thành
-  xóa + thêm) và **không** loại whitespace-only; không tuyên bố FR-04 hoàn tất.
-- **GAP-25:** chưa chốt cách tiêu thụ delta incremental của ING-01. Pipeline chỉ xử lý parser
-  Parquet hiện có; muốn thấy commit delta phải parse delta thành Parquet (chưa có quyết định).
+- **GAP-19 (DEC-29):** whitespace-only và gộp rename được hoãn sang Stage 3. Pipeline giữ `--no-renames` (rename thành xóa + thêm) và **không** loại whitespace-only.
+- **GAP-25 (DEC-29):** `ING-02` hỗ trợ ghép delta incremental của `ING-01` trước khi tính LOC và xuất lại `data/cleaned` của repo; `KFK-01 --mode incremental` vẫn phát lại normalized feed của repo và dựa vào chống trùng ở tầng sau.
 
 ---
 
@@ -484,7 +482,7 @@ docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:90
 | Tham số | Mặc định | Mô tả |
 |---|---|---|
 | `--repo` | tất cả | Chỉ phát repo được chọn (lặp lại được) |
-| `--mode` | `bootstrap` | `bootstrap` phát toàn bộ feed; `incremental` hiện đọc cùng feed (GAP-25) |
+| `--mode` | `bootstrap` | `bootstrap` và `incremental` hiện đọc cùng normalized feed của repo |
 | `--dry-run` | tắt | Serialize/đếm, không gửi Kafka |
 | `--output-root` | `data/cleaned` | Normalized Parquet |
 | `--bootstrap-servers`, `--topic`, `--acks`, `--retries`, `--security-protocol` | env | Ghi đè cấu hình |
@@ -499,11 +497,10 @@ Biến môi trường: `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_TOPIC` (mặc định `
 
 Exit code: `0` thành công/không có repo, `1` lỗi feed/gửi, `2` config/CLI/thiếu thư viện.
 
-### 9.2. GAP còn mở
+### 9.2. Giới hạn đã biết
 
-- **GAP-06:** chưa chốt nơi lưu/vận chuyển label `is_bugfix`; producer gửi `NULL`, không thêm
-  event label.
-- **GAP-25:** normalized feed chưa có delta incremental; `--mode incremental` chưa lọc delta.
+- **GAP-06 (DEC-24):** nhãn `is_bugfix` do `ML-01` phân loại và xuất ra Parquet `data/labels/commit_labels/`, nên producer gửi `NULL` cho trường này.
+- **GAP-25 (DEC-29):** normalized feed chưa tách delta sau `ING-02`; `--mode incremental` phát lại normalized feed của repo.
 - Không tuyên bố exactly-once end-to-end; producer dùng idempotent producer + `event_id`
   deterministic để consumer dedupe.
 

@@ -98,8 +98,8 @@ export function RiskTable({
           ? left.rank - right.rank
           : right.rank - left.rank
       }
-      if (sortKey === 'churnRel') {
-        return compareNullableNumber(left.churnRel, right.churnRel, sortDirection)
+      if (sortKey === 'churnRel' || sortKey === 'churnAbs' || sortKey === 'nAuthors') {
+        return compareNullableNumber(left[sortKey], right[sortKey], sortDirection)
       }
       const leftValue = left[sortKey]
       const rightValue = right[sortKey]

@@ -97,7 +97,7 @@ schema_version, mode, scope, bảng, path, số dòng, checksum.
 - Cột optional thiếu → `NULL` (không ghi 0). Riêng `churn_type` mặc định `""`,
   `schema_version` mặc định `1` theo registry.
 - Cột lạ trong Parquet → bỏ qua và cảnh báo.
-- `delete_ratio` chưa có trong Parquet metrics → `NULL` (GAP-10 vẫn mở).
+- `delete_ratio` đã chốt theo `DEC-22` (do `MET-01` tính); nếu Parquet cũ thiếu cột thì giữ `NULL`.
 
 ## 5. Checksum
 

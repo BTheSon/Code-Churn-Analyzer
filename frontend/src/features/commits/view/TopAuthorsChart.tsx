@@ -53,12 +53,16 @@ export function TopAuthorsChart({ data }: { data: AuthorPoint[] }) {
           content={
             <ChartTooltipContent
               hideLabel
-              formatter={(value, name, item) => {
+              formatter={(value, _name, item) => {
                 const point = item.payload as AuthorPoint
-                return [
-                  `${formatInteger(Number(value))} commit · ${formatPercent(point.share)}`,
-                  name,
-                ]
+                return (
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-medium">{point.authorName}</span>
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      {formatInteger(Number(value))} commit · {formatPercent(point.share)}
+                    </span>
+                  </div>
+                )
               }}
             />
           }

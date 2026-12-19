@@ -14,7 +14,7 @@ import {
   type ChartConfig,
 } from '@/components/ui/chart'
 import type { ChurnPoint } from '@/features/dashboard/model/selectors'
-import { formatCompactNumber, formatInteger } from '@/shared/lib/format'
+import { formatCompactNumber } from '@/shared/lib/format'
 
 const chartConfig = {
   added: {
@@ -56,10 +56,6 @@ export function ChurnChart({ data }: { data: ChurnPoint[] }) {
           content={
             <ChartTooltipContent
               labelFormatter={(label) => `Tuần ${label}`}
-              formatter={(value, name) => [
-                formatInteger(Number(value)),
-                name,
-              ]}
             />
           }
         />

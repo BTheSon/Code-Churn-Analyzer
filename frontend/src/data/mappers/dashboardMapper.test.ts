@@ -26,6 +26,24 @@ describe('dashboard mappers', () => {
     expect(row.churnRel).toBeNull()
     expect(row.entropyContrib).toBeNull()
     expect(row.riskScore).toBe(0.81)
+
+    const missingMetrics = toFileRisk(
+      {
+        week_start: '2026-11-16',
+        file_path: 'src/b.ts',
+        risk_score: 0.5,
+        churn_rel: null,
+        churn_abs: null,
+        churn_count: null,
+        n_authors: null,
+        entropy_contrib: null,
+        model_version: 'v1',
+      },
+      'repo_id',
+    )
+    expect(missingMetrics.churnAbs).toBeNull()
+    expect(missingMetrics.churnCount).toBeNull()
+    expect(missingMetrics.nAuthors).toBeNull()
   })
 
   it('keeps the churn invariant added + deleted', () => {

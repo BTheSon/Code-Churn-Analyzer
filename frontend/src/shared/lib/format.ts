@@ -10,9 +10,13 @@ const compactFormatter = new Intl.NumberFormat('vi-VN', {
 const dateTimeFormatter = new Intl.DateTimeFormat('vi-VN', {
   dateStyle: 'short',
   timeStyle: 'short',
+  timeZone: 'UTC',
 })
 
-export function formatInteger(value: number): string {
+export function formatInteger(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return '—'
+  }
   return integerFormatter.format(Math.round(value))
 }
 

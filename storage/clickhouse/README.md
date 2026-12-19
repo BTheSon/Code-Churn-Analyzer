@@ -147,4 +147,4 @@ $env:CLICKHOUSE_HTTP_PORT="8123"
   được kiểm chứng khi chạy integration test/Stage 3 (DEC-13).
 - GAP-23 (aggregate state `daily_activity`) được chấp nhận non-blocking bởi
   DEC-20: giữ `AggregateFunction(uniqExact, String)`.
-- Sink không chứa công thức metric; `delete_ratio` (GAP-10) vẫn để `NULL`.
+- Sink không chứa công thức metric; `delete_ratio` đã chốt theo `DEC-22` (`sum(deleted_lines) / churn_abs`) và được tính bởi `MET-01`.

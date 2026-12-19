@@ -106,7 +106,9 @@ export class HttpDashboardDataSource implements DashboardDataSource {
   }
 
   async getPipelineHealth(): Promise<PipelineHealth> {
-    const response = await getJson<PipelineHealthDto>('/health')
+    const response = await getJson<PipelineHealthDto>('/health', undefined, {
+      allowedStatuses: [503],
+    })
     return toPipelineHealth(response)
   }
 }

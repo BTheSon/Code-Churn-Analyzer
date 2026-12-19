@@ -54,13 +54,13 @@ Dev đã cấu hình proxy `/api → http://localhost:8000`.
 | `GET /health` | đã có |
 | `GET /entropy` | đã đặc tả |
 | `GET /risk-ranking` | đã đặc tả |
-| `GET /repositories` | PROPOSED |
-| `GET /churn-weekly` | PROPOSED |
-| `GET /commits-weekly` | PROPOSED |
-| `GET /authors` | PROPOSED |
+| `GET /repositories` | đã triển khai |
+| `GET /churn-weekly` | đã triển khai |
+| `GET /commits-weekly` | đã triển khai |
+| `GET /authors` | đã triển khai |
 
-Các endpoint PROPOSED đều chỉ đọc; /churn-weekly và /commits-weekly suy ra từ
-`daily_activity`; /risk-ranking dự kiến trả thêm `churn_abs`, `churn_count`,
+Các endpoint bổ sung đều chỉ đọc; `/churn-weekly` và `/commits-weekly` suy ra từ
+`daily_activity`; `/risk-ranking` trả thêm `churn_abs`, `churn_count`,
 `entropy_contrib`, `model_version` (mapper chịu được thiếu trường).
 
 ## Bất biến hiển thị
@@ -87,4 +87,4 @@ src/
 └── components/ui/  # shadcn components
 ```
 
-Plan và quyết định thiết kế: `docs/plans/frontend-dashboard.md`.
+Tài liệu thiết kế tổng thể và kiểm thử: `docs/Phan_tich_thiet_ke_he_thong.md`.

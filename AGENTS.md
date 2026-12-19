@@ -2,19 +2,18 @@
 
 ## 1. Project context
 
-The root `README.md` describes the target architecture:
+The root `README.md` describes the project structure and pipeline:
 
-`Git → Kafka → Spark Streaming / MLlib → ClickHouse → FastAPI → React`
+`Git → Kafka → Spark Streaming / Batch / MLlib → ClickHouse → FastAPI → React`
 
-**The current implementation is a batch Parquet pipeline, not the target architecture.**
+**Current implementation status:**
 
-- `ingestion/`: bare Git mirrors, raw git logs, Rust parser, Parquet output.
-- `processing/`: Spark batch processing, LOC reconstruction, cleaning, weekly metrics and reports.
-- `storage/clickhouse/init.sql`: DDL only; no pipeline writer.
-- `api/`: `GET /health`; reads ClickHouse.
-- `frontend/`: Vite/React scaffold.
-
-Do not assume Kafka streaming, MLlib, ClickHouse pipeline writes, or completed API/frontend features exist.
+- `ingestion/`: bare Git mirrors, raw git logs (`git log --numstat -z`), Rust `churn-parser`, PySpark LOC reconstruction/cleaning (`ingestion/normalization/`), and Kafka producer (`ingestion/kafka_producer/`).
+- `processing/`: Spark Structured Streaming (`processing/streaming/` Kafka `commits.raw` → ClickHouse `file_changes`), scoped weekly metrics (`processing/metrics_job/`), and batch MLlib pipeline (`processing/ml/`: `ML-01..ML-04`).
+- `storage/clickhouse/`: ClickHouse DDL (`init.sql`: 5 analysis tables + `daily_activity_mv` + `_sync_ledger`) and idempotent sink (`storage/clickhouse/sink/`).
+- `tools/ch_sync/`: batch Parquet-to-ClickHouse sync tool with manifest and checksums.
+- `api/`: FastAPI read-only service with 7 `GET` endpoints reading ClickHouse (`api/app/main.py`).
+- `frontend/`: React + TypeScript MVVM dashboard (`frontend/src/`) with mock and HTTP API adapters.
 
 ## 2. Investigation and decision rules
 
@@ -59,9 +58,9 @@ After approval, record the decision in the appropriate shared documentation so f
 - Parser output leaves `loc_after`, `is_bugfix`, and `churn_type` as NULL. LOC is reconstructed by `processing.loc` using the first-parent chain.
 - NULL `added_lines` / `deleted_lines` means binary, not zero. Do not replace it with zero without an approved semantic decision.
 - `build_metrics` scoped runs replace selected `file_week` partitions, but entropy is recomputed over the repository's full history.
-- ClickHouse DDL and processing output schemas currently differ. No pipeline loader bridges them. Do not modify either side independently.
+- ClickHouse DDL and processing/sync schemas align through `storage/clickhouse/sink` and `docs/agent-tasks/data-pipeline/03-decision-log.md`. Do not modify either side independently without checking shared contracts.
 
-For details, consult the relevant module documentation and `docs/ghi_chu_ky_thuat.md`.
+For details, consult the relevant module documentation, `docs/Phan_tich_thiet_ke_he_thong.md`, and `docs/agent-tasks/data-pipeline/03-decision-log.md`.
 
 ## 5. Environment and verification
 
@@ -87,15 +86,13 @@ Read only the references relevant to the assigned task:
 - `processing/README.md` — processing order, formulas, CLI, invariants.
 - `ingestion/scripts/parser/README.md` — Rust parser internals.
 - `deploy/README.md` — Kafka and ClickHouse setup.
-- `docs/ghi_chu_ky_thuat.md` — technical decisions and open questions.
+- `docs/Phan_tich_thiet_ke_he_thong.md` — single authoritative system analysis, design, and test specification.
 - `.opencode/skills/simplify-code-preserve-logic/SKILL.md` — required workflow for behavior-preserving refactors.
 
 Task-specific Markdown contracts and acceptance criteria must also be read when referenced by the assigned task.
 
 Do not copy entire design documents into task files. Reference the smallest relevant sections instead.
 
-## 7. Frontend plan
+## 7. Frontend & API specification
 
-The agreed implementation plan for the frontend dashboard is `docs/plans/frontend-dashboard.md`. Read it before frontend work and after every context compaction, then continue from its "Trạng thái thực hiện" checklist (section 7). When a phase is finished, update that table in the plan file.
-
-The read API contract used by the frontend adapter is `docs/plans/frontend-api-contract.md` (PROPOSED; do not treat it as final until approved).
+The authoritative design and API endpoint specification for the dashboard and read-only API is `docs/Phan_tich_thiet_ke_he_thong.md` (§2.6 and §3.4.2), along with module guides in `frontend/README.md` and `api/README.md`.

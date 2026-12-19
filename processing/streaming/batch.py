@@ -40,7 +40,7 @@ def apply_batch(
     commit_count = parsed.commits.count()
     if commit_count:
         log.info(
-            "batch=%s nhận %s commit event; chưa dùng do GAP-06 (label transport)",
+            "batch=%s nhận %s commit event; bỏ qua do nhãn is_bugfix xử lý tách biệt ở ML-01 (DEC-24)",
             batch_id,
             commit_count,
         )

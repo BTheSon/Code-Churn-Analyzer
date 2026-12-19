@@ -6,9 +6,9 @@ export interface FileRisk {
   riskScore: number
   /** 0..1 ratio; null khi LOC = 0/NULL/âm. */
   churnRel: number | null
-  churnAbs: number
-  churnCount: number
-  nAuthors: number
+  churnAbs: number | null
+  churnCount: number | null
+  nAuthors: number | null
   entropyContrib: number | null
   modelVersion: string
 }

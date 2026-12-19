@@ -86,9 +86,9 @@ export function toFileRisk(dto: FileRiskDto, repoId: string): FileRisk {
     filePath: dto.file_path,
     riskScore: asNumber(dto.risk_score),
     churnRel: asNullableNumber(dto.churn_rel),
-    churnAbs: asNumber(dto.churn_abs),
-    churnCount: asNumber(dto.churn_count),
-    nAuthors: asNumber(dto.n_authors),
+    churnAbs: asNullableNumber(dto.churn_abs),
+    churnCount: asNullableNumber(dto.churn_count),
+    nAuthors: asNullableNumber(dto.n_authors),
     entropyContrib: asNullableNumber(dto.entropy_contrib),
     modelVersion: dto.model_version ?? '',
   }

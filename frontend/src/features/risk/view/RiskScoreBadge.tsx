@@ -1,11 +1,12 @@
 import { Badge } from '@/components/ui/badge'
+import { HIGH_RISK_THRESHOLD } from '@/features/dashboard/model/selectors'
 import { cn } from '@/lib/utils'
 
 export type RiskLevel = 'high' | 'medium' | 'low'
 
 export function getRiskLevel(score: number): RiskLevel {
-  if (score >= 0.8) return 'high'
-  if (score >= 0.6) return 'medium'
+  if (score >= HIGH_RISK_THRESHOLD) return 'high'
+  if (score >= 0.4) return 'medium'
   return 'low'
 }
 

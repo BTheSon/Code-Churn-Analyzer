@@ -78,7 +78,6 @@ Em xin chân thành cảm ơn ThS. Đinh Thị Mỹ Cảnh đã tận tình hư�
 - [CHƯƠNG 4: KIỂM THỬ](#chương-4-kiểm-thử)
   - [4.1. Kế hoạch kiểm thử hệ thống](#41-kế-hoạch-kiểm-thử-hệ-thống)
   - [4.2. Thiết kế test cases](#42-thiết-kế-test-cases)
-  - [4.2. Thiết kế test cases (tiếp)](#42-thiết-kế-test-cases-tiếp)
   - [4.3. Thực thi test cases](#43-thực-thi-test-cases)
     - [4.3.1. Kết quả kiểm thử chức năng](#431-kết-quả-kiểm-thử-chức-năng)
     - [4.3.2. Kết quả đo hiệu năng và đánh giá xếp hạng](#432-kết-quả-đo-hiệu-năng-và-đánh-giá-xếp-hạng)
@@ -174,9 +173,7 @@ Hình 2.6. Wireframe giao diện dashboard
 
 Chất lượng phần mềm gắn chặt với cách mã nguồn thay đổi theo thời gian: mật độ lỗi và rủi ro bảo mật hiếm khi xuất hiện ngẫu nhiên mà thường là hệ quả của những biến động mã nguồn. Các thống kê sẵn có trên GitHub chủ yếu dừng ở mức đếm số commit hoặc số dòng thay đổi, thiếu ngữ cảnh về kích thước tệp và mức độ phân tán của thay đổi. Trong phát triển phần mềm, nguồn lực review và kiểm thử luôn hạn chế nên nhóm cần biết nên ưu tiên tệp mã nguồn nào. Nhiều nghiên cứu cho thấy mật độ lỗi và rủi ro bảo mật có liên quan đến cách mã nguồn thay đổi theo thời gian, chẳng hạn tệp bị sửa nhiều so với kích thước của nó hoặc thay đổi rải rác trên nhiều tệp. Mục đích của việc phân tích biến động mã nguồn là biến lịch sử thay đổi thành chỉ báo rủi ro để hỗ trợ ra quyết định: (1) chọn tệp cần review và kiểm thử trước, (2) xác định khu vực cần rà soát bảo mật, (3) phát hiện giai đoạn thay đổi phân tán, dấu hiệu kiến trúc đang suy thoái. Đồ án thiết kế ứng dụng web phân tích hoạt động và biến động mã nguồn của các repository GitHub, tích hợp các độ đo đã được kiểm chứng trong nghiên cứu kỹ nghệ phần mềm: Code Churn tuyệt đối và tương đối (Nagappan và Ball, 2005) và Entropy của sự thay đổi mã nguồn (Hassan, 2009).
 
-.
-
-Hệ thống được thiết kế để thu thập lịch sử Git của khoảng 10–20 repository mã nguồn mở bằng git clone/git fetch, làm sạch dữ liệu (loại tệp nhị phân, thay đổi chỉ về khoảng trắng, merge commit, tệp sinh tự động và tài khoản bot), truyền qua Apache Kafka và xử lý bằng Apache Spark Structured Streaming. Kết quả phân tích được lưu trực tiếp vào ClickHouse để API FastAPI truy vấn và dashboard React hiển thị. Tệp mã nguồn được xếp hạng rủi ro bằng hồi quy logistic (Spark MLlib); nhãn commit sửa lỗi `is_bugfix` được tạo bằng quy trình phân loại văn bản theo hướng NLP/ML. Đặc tả yêu cầu được trình bày theo tinh thần IEEE 830 kèm Ma trận truy xuất yêu cầu (RTM).
+Hệ thống được thiết kế để thu thập lịch sử Git của khoảng 10–20 repository mã nguồn mở bằng `git clone`/`git fetch`/`git log --numstat -z`, phân tích raw log bằng bộ phân tích Rust (`churn-parser`), khôi phục `loc_after` theo chuỗi first-parent và làm sạch dữ liệu (loại tệp nhị phân, dòng `0/0`, merge commit, tệp sinh tự động và tài khoản bot; phần lọc thay đổi chỉ khoảng trắng và gộp tệp đổi tên được hoãn sang hướng mở rộng), truyền qua Apache Kafka và nạp idempotent vào ClickHouse bằng Apache Spark Structured Streaming. Việc tính và cập nhật Code Churn, Entropy theo phạm vi tuần bị ảnh hưởng được thực hiện bằng tác vụ Spark batch/scoped (kèm công cụ đồng bộ Parquet `tools/ch_sync`), kết hợp 7 endpoint API chỉ đọc trên FastAPI và dashboard React. Tệp mã nguồn được xếp hạng rủi ro bằng hồi quy logistic (Spark MLlib); nhãn commit sửa lỗi `is_bugfix` được tạo bằng quy trình phân loại văn bản theo hướng NLP/ML và lưu ở Parquet trung gian. Đặc tả yêu cầu được trình bày theo tinh thần IEEE 830 kèm Ma trận truy xuất yêu cầu (RTM).
 
 Kết quả đến thời điểm hiện tại: đồ án đã hoàn thiện từ đặc tả yêu cầu (FR/NFR, RTM), kiến trúc, thiết kế cơ sở dữ liệu và giao diện đến cài đặt toàn bộ pipeline thu thập – chuẩn hóa – Kafka – Spark – ClickHouse – FastAPI – React và thực thi bộ 14 ca kiểm thử ở Chương 4. Hệ thống đạt 11/14 test case đầy đủ, 3/14 test case đạt một phần với giới hạn ghi nhận rõ; 7/7 endpoint API đạt `p95 < 100 ms` trên dữ liệu 9 repository (`3,44 triệu` bản ghi), độ trễ trung vị Kafka → ClickHouse là `11,093 giây`, và mô hình xếp hạng rủi ro đạt `precision@10 = 0,80` (đa repo) / `1,00` (đơn repo) vượt baseline Churn tuyệt đối.
 
@@ -265,7 +262,7 @@ $$
 C_{\text{tương đối}} = \frac{N_{\text{thêm}} + N_{\text{xóa}}}{L_{\text{sau}}} \tag{1.2}
 $$
 
-Trong đó $N_{\text{thêm}}$, $N_{\text{xóa}}$ lần lượt là số dòng được thêm và xóa của tệp trong tuần, $L_{\text{sau}}$ là số dòng của tệp sau commit cuối của tuần. Ngoài ra, hệ thống tính tỷ lệ xóa mã (số dòng xóa chia cho số dòng của tệp) và tần suất churn (số lần tệp bị chỉnh sửa trong tuần). Các tệp bị chỉnh sửa lặp đi lặp lại thường có thiết kế kém, độ ổn định thấp và mật độ lỗi cao. Số dòng của tệp được ước lượng bằng cách cộng dồn (thêm trừ xóa); cách này nhanh nhưng có sai số khi tệp bị đổi tên hoặc gộp, sai số được đối chiếu trên repository nhỏ (xem mục 4.1).
+Trong đó $N_{\text{thêm}}$, $N_{\text{xóa}}$ lần lượt là số dòng được thêm và xóa của tệp trong tuần, $L_{\text{sau}}$ là số dòng của tệp sau commit cuối của tuần (`churn_rel` giữ `NULL` khi $L_{\text{sau}} \le 0$ hoặc `NULL`). Ngoài ra, hệ thống tính tỷ lệ xóa mã `delete_ratio` (tổng số dòng xóa chia cho Code Churn tuyệt đối trong tuần, miền $[0, 1]$, giữ `NULL` khi $C_{\text{tuyệt đối}} = 0$) và tần suất churn (số lần tệp bị chỉnh sửa trong tuần). Các tệp bị chỉnh sửa lặp đi lặp lại thường có thiết kế kém, độ ổn định thấp và mật độ lỗi cao. Số dòng của tệp được ước lượng bằng cách cộng dồn (thêm trừ xóa) theo chuỗi first-parent; cách này nhanh nhưng có sai số khi tệp bị đổi tên hoặc gộp, sai số được đối chiếu trên repository nhỏ (xem mục 4.1).
 
 ### 1.2.2. Entropy của sự thay đổi mã nguồn
 
@@ -299,7 +296,7 @@ $$
 P(y = 1 \mid x) = \frac{1}{1 + e^{-(\beta_0 + \beta_1 x_1 + \cdots + \beta_k x_k)}} \tag{1.6}
 $$
 
-Các đặc trưng $x_1, \ldots, x_k$ gồm Churn tương đối, tần suất churn, đóng góp vào Entropy, số tác giả và tần suất sửa lỗi gần đây; mỗi đặc trưng được đổi thành hạng phần trăm trong từng repository để repository lớn không lấn át repository nhỏ. Các hệ số $\beta$ do dữ liệu quyết định, không đặt tay. Đây là mô hình duy nhất, không tinh chỉnh siêu tham số, và luôn được so sánh với baseline là Churn tuyệt đối.
+Các đặc trưng $x_1, \ldots, x_k$ gồm Churn tương đối, tần suất churn, đóng góp vào Entropy, số tác giả và tần suất sửa lỗi gần đây; mỗi đặc trưng được đổi thành hạng phần trăm (`percent_rank`) trong từng cặp `(repo, week_start)` để repository lớn không lấn át repository nhỏ và tránh rò rỉ phân phối tương lai. Các hệ số $\beta$ do dữ liệu quyết định, không đặt tay. Đây là mô hình duy nhất, không tinh chỉnh siêu tham số, và luôn được so sánh với baseline là Churn tuyệt đối.
 
 Nhãn kiểm chứng là nhãn thay thế (proxy): một tệp được coi là “có lỗi” nếu bị chạm bởi commit được phân loại là commit sửa lỗi. Việc xác định `is_bugfix` là quá trình xử lý nội dung commit message bằng pipeline NLP (Tokenizer, StopWordsRemover, HashingTF, IDF) và bộ phân loại Logistic Regression trong Spark ML. Từ khóa như `fix`, `bug` được dùng để tạo nhãn yếu ban đầu; kết quả cần được đối chiếu với một tập commit gán nhãn thủ công (dự kiến khoảng 200 commit) để đánh giá chất lượng. Vì nhãn proxy vẫn có thể nhiễu, kết quả được diễn giải là xếp hạng rủi ro chứ không phải dự đoán lỗi chắc chắn. Đặc trưng của một tuần chỉ được tính từ dữ liệu có trước thời điểm dự báo; nhãn kiểm chứng được xác định ở giai đoạn tương lai theo quy tắc chia thời gian, nhằm tránh rò rỉ thông tin.
 
@@ -325,7 +322,7 @@ Mục này khảo sát một số công cụ có chức năng gần với đề 
 
 | **Công cụ**                                           | **Chức năng chính**                                                            | **Ưu điểm**                                    | **Hạn chế so với đề tài**                                               |
 |-------------------------------------------------------|--------------------------------------------------------------------------------|------------------------------------------------|-------------------------------------------------------------------------|
-| GitHub Insights (Pulse, Contributors, Code frequency) | Thống kê commit, người đóng góp, dòng thêm/xóa theo thời gian ngay trên GitHub | Có sẵn, không cần cài đặt                      | Thiếu Entropy và xếp hạng rủi ro tệp. <span class="mark"></span>        |
+| GitHub Insights (Pulse, Contributors, Code frequency) | Thống kê commit, người đóng góp, dòng thêm/xóa theo thời gian ngay trên GitHub | Có sẵn, không cần cài đặt                      | Thiếu Entropy và xếp hạng rủi ro tệp.                                   |
 | CodeScene                                             | Phân tích hành vi mã nguồn, điểm nóng (hotspot) từ lịch sử Git                 | Phân tích chuyên sâu, đánh giá rủi ro bảo trì. | Thương mại, chưa xác nhận hỗ trợ Entropy Hassan và Logistic Regression. |
 | GitStats                                              | Sinh báo cáo thống kê tĩnh từ lịch sử Git                                      | Mã nguồn mở, dễ dùng                           | Chủ yếu báo cáo thống kê thiếu phân tích rủi ro                         |
 | PyDriller                                             | Khai thác commit diff và tính Code Churn                                       | Mã nguồn mở dễ thích hợp có bộ lọc dữ liệu     | Không có dashboard, thiếu Entropy và mô hình dự báo lỗi                 |
@@ -345,13 +342,13 @@ Các công nghệ và công cụ được sử dụng trong đề tài được 
 | 1       | Front-end          | React, TypeScript                 | Xây dựng dashboard (ứng dụng trang đơn)                     |
 | 2       | Front-end          | Recharts                          | Vẽ biểu đồ Entropy, Churn, commit; bảng xếp hạng            |
 | 3       | Back-end           | Python, FastAPI                   | API đọc dữ liệu từ ClickHouse                               |
-| 4       | Thu thập dữ liệu   | Git, PyDriller                    | Clone/fetch repository, trích xuất thay đổi theo tệp        |
-| 5       | Xử lý dữ liệu lớn  | Apache Kafka (KRaft)              | Trung chuyển luồng sự kiện mã nguồn                         |
-| 6       | Xử lý dữ liệu lớn  | Apache Spark Structured Streaming | Tính Churn, Entropy theo cửa sổ tuần; khử trùng lặp         |
-| 7       | Học máy            | Spark MLlib                       | NLP phân loại `is_bugfix` và hồi quy logistic xếp hạng rủi ro |
-| 9       | Cơ sở dữ liệu      | ClickHouse                        | Lớp phục vụ truy vấn OLAP                                  |
-| 10      | Công cụ hỗ trợ     | Docker Compose                    | Đóng gói và triển khai môi trường (profile core, streaming) |
-| 11      | Công cụ hỗ trợ     | Git/GitHub, Markdown              | Quản lý mã nguồn và tài liệu                                |
+| 4       | Thu thập dữ liệu   | Git, Rust (`churn-parser`), Python             | Clone/fetch, trích xuất raw log, phân tích Parquet, khôi phục LOC và làm sạch |
+| 5       | Xử lý dữ liệu lớn  | Apache Kafka (KRaft)                           | Trung chuyển luồng sự kiện mã nguồn                                         |
+| 6       | Xử lý dữ liệu lớn  | Apache Spark (Structured Streaming & Batch)    | Tiêu thụ Kafka nạp ClickHouse idempotent; tính Churn, Entropy theo phạm vi tuần |
+| 7       | Học máy            | Spark MLlib                                    | NLP phân loại `is_bugfix` và hồi quy logistic xếp hạng rủi ro               |
+| 8       | Cơ sở dữ liệu      | ClickHouse                                     | Lớp phục vụ truy vấn OLAP                                                   |
+| 9       | Công cụ hỗ trợ     | Docker Compose                                 | Đóng gói hạ tầng `core` (Kafka, ClickHouse); Spark, API, Frontend chạy local |
+| 10      | Công cụ hỗ trợ     | Git/GitHub, Markdown                           | Quản lý mã nguồn và tài liệu                                                |
 
 ### 1.4.2. Công nghệ phát triển phía Front-end
 
@@ -359,15 +356,15 @@ React \[9\] là thư viện JavaScript xây dựng giao diện theo mô hình co
 
 ### 1.4.3. Công nghệ phát triển phía Back-end và thu thập dữ liệu
 
-FastAPI \[11\] là framework Python hỗ trợ lập trình bất đồng bộ và tự sinh tài liệu OpenAPI; được dùng cho lớp API đọc dữ liệu. Dịch vụ thu thập dùng Python, lệnh git (git clone, git fetch, git log --numstat \[5\]) cho phần lớn lịch sử vì tốc độ nhanh, và PyDriller \[14\] cho phần cần thông tin chi tiết hơn. Việc dùng git thay cho GitHub API giúp tránh phụ thuộc giới hạn tốc độ truy cập (rate limit) của GitHub.
+FastAPI \[11\] là framework Python hỗ trợ lập trình bất đồng bộ và tự sinh tài liệu OpenAPI; được dùng cho lớp API đọc dữ liệu. Dịch vụ thu thập dùng Python điều phối các lệnh `git` (`git clone`, `git fetch`, `git log --numstat -z` \[5\]) theo cơ chế bare mirror, kết hợp bộ phân tích viết bằng Rust (`churn-parser`) xuất Parquet tốc độ cao và bước chuẩn hóa PySpark (`ingestion/normalization`) khôi phục `loc_after` theo chuỗi first-parent trước khi lọc nhiễu và phát lên Kafka. Việc dùng Git cục bộ thay cho GitHub API giúp tránh phụ thuộc giới hạn tốc độ truy cập (rate limit) của GitHub.
 
 ### 1.4.4. Công nghệ xử lý dữ liệu lớn
 
-**Apache Kafka** \[1\] là message broker phân tán, được chạy ở chế độ KRaft (không cần Zookeeper). Một topic chứa dữ liệu lịch sử phát lại và commit mới; mỗi thông điệp là một bản ghi JSON (repo, commit, tệp) có đánh số phiên bản lược đồ.
+**Apache Kafka** \[1\] là message broker phân tán, được chạy ở chế độ KRaft (không cần Zookeeper). Topic `commits.raw` chứa dữ liệu lịch sử phát lại và commit mới; mỗi thông điệp là bản ghi JSON gồm hai loại sự kiện (`commit` và `file_change`) có đánh số phiên bản lược đồ (`schema_version`).
 
-**Apache Spark Structured Streaming** \[3\] xử lý luồng có trạng thái, khử trùng lặp và tính các độ đo theo tuần. Với dữ liệu lịch sử, pipeline có thể chạy theo batch/replay; với commit mới, hệ thống tiếp tục nhận dữ liệu qua Kafka. Cách đóng batch theo tuần và xử lý dữ liệu đến muộn được ghi nhận trong tài liệu ghi chú kỹ thuật, chưa xem là quyết định triển khai cuối cùng.
+**Apache Spark** \[3\] đảm nhiệm cả xử lý luồng và xử lý lô: `Spark Structured Streaming` tiêu thụ topic `commits.raw`, khử trùng lặp và nạp idempotent vào bảng `file_changes` trong ClickHouse (`append_new`); việc tính và cập nhật lại Code Churn, Entropy theo phạm vi `(repo, week_start)` bị ảnh hưởng (bao gồm sự kiện đến muộn) được thực hiện qua tác vụ Spark batch/scoped (`processing/metrics_job`, cơ chế `replace_scope`), kết hợp công cụ đồng bộ Parquet `tools/ch_sync` cho các lượt nạp lô.
 
-Vì xử lý có trạng thái, khi số tệp và số cửa sổ lớn, bộ nhớ heap có thể tăng cao, Garbage Collection kéo dài và Spark Executor có thể bị sập do OOM. RocksDB State Store lưu trạng thái ngoài heap và tràn xuống đĩa cục bộ khi vượt giới hạn bộ nhớ; cấu hình được chuẩn bị sẵn và chỉ bật khi số đo thực tế cho thấy cần thiết.
+Với xử lý có trạng thái dài hạn, khi số tệp và số cửa sổ lớn, bộ nhớ heap có thể tăng cao, Garbage Collection kéo dài và Spark Executor có thể bị sập do OOM. RocksDB State Store lưu trạng thái ngoài heap và tràn xuống đĩa cục bộ khi vượt giới hạn bộ nhớ; cấu hình được chuẩn bị sẵn làm phương án dự phòng nếu mở rộng sang stateful streaming liên tục.
 
 ### 1.4.5. Hệ quản trị cơ sở dữ liệu ClickHouse
 
@@ -379,7 +376,7 @@ Spark MLlib \[2\] cung cấp các transformer xử lý văn bản và mô hình 
 
 ### 1.4.7. Các công cụ hỗ trợ
 
-Docker Compose được dùng để dựng toàn bộ hạ tầng (Kafka, Spark, ClickHouse) và chia theo profile (core, streaming) nhằm giảm tải trên máy cá nhân. Git/GitHub dùng để quản lý mã nguồn; tài liệu viết bằng Markdown và lưu cùng mã nguồn trong Git để theo dõi lịch sử thay đổi yêu cầu.
+Docker Compose được dùng để dựng hạ tầng lõi (`profile core`: Kafka KRaft, ClickHouse) nhằm giảm tải bộ nhớ trên máy cá nhân; các thành phần Spark, FastAPI và React chạy trực tiếp trên host (profile `streaming` và đóng gói toàn bộ dịch vụ thuộc hướng mở rộng). Git/GitHub dùng để quản lý mã nguồn; tài liệu viết bằng Markdown và lưu cùng mã nguồn trong Git để theo dõi lịch sử thay đổi yêu cầu.
 
 # CHƯƠNG 2: ĐẶC TẢ YÊU CẦU VÀ PHÂN TÍCH – THIẾT KẾ HỆ THỐNG
 
@@ -473,18 +470,18 @@ flowchart LR
 
 | **Mã** | **Tên yêu cầu**       | **Mô tả**                                                                                                                                                                                                                                                              | **Ưu tiên** | **Use case**           |
 |--------|-----------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------|------------------------|
-| FR-01  | Cấu hình repository   | Đọc danh sách repository (dạng owner/name) từ tệp cấu hình.                                                                                                                                                                                                            | Cao         | UC-06                  |
-| FR-02  | Thu thập lịch sử      | Clone repository và trích xuất thay đổi theo tệp của từng commit (git log --numstat, PyDriller).                                                                                                                                                                       | Cao         | UC-07                  |
-| FR-03  | Cập nhật commit mới   | Chạy git fetch định kỳ, chỉ xử lý các commit chưa có.                                                                                                                                                                                                                  | Cao         | UC-07                  |
-| FR-04  | Làm sạch dữ liệu      | Loại tệp nhị phân, thay đổi chỉ về khoảng trắng, merge commit, tệp sinh tự động (lockfile, vendor, node_modules, dist), tài khoản bot; gộp tệp đổi tên về một đường dẫn.                                                                                               | Cao         | UC-07                  |
-| FR-05  | Đẩy dữ liệu vào Kafka | Mỗi bản ghi (repo, commit, tệp) là một thông điệp JSON có số phiên bản lược đồ, gửi vào một topic.                                                                                                                                                                     | Cao         | UC-07                  |
+| FR-01  | Cấu hình repository   | Đọc danh sách repository từ tệp cấu hình và chuẩn hóa `repo_id` dạng `owner_name` từ `clone_url`.                                                                                                                                                                       | Cao         | UC-06                  |
+| FR-02  | Thu thập lịch sử      | Clone bare mirror repository và trích xuất thay đổi theo tệp của từng commit (`git log --numstat -z`, bộ phân tích Rust `churn-parser` và khôi phục `loc_after` theo chuỗi first-parent).                                                                               | Cao         | UC-07                  |
+| FR-03  | Cập nhật commit mới   | Chạy `git fetch` định kỳ, chỉ trích xuất và chuẩn hóa các commit chưa có (delta).                                                                                                                                                                                      | Cao         | UC-07                  |
+| FR-04  | Làm sạch dữ liệu      | Loại tệp nhị phân, dòng `0/0`, merge commit, tệp sinh tự động (lockfile, vendor, node_modules, dist), tài khoản bot (phần phát hiện thay đổi chỉ khoảng trắng và gộp tệp đổi tên được hoãn sang giai đoạn mở rộng).                                                      | Cao         | UC-07                  |
+| FR-05  | Đẩy dữ liệu vào Kafka | Đóng gói dữ liệu chuẩn hóa thành hai loại thông điệp JSON (`commit` và `file_change`) có `schema_version`, gửi vào topic `commits.raw`.                                                                                                                                | Cao         | UC-07                  |
 | FR-06  | Khử trùng lặp         | Spark loại bản ghi trùng theo khóa (repo, commit_hash, file_path); luồng ghi vào ClickHouse phải kiểm soát việc ghi lặp, không dựa riêng vào ReplacingMergeTree. | Cao         | UC-07                  |
 | FR-07  | Tính Code Churn       | Tính Churn tuyệt đối, Churn tương đối, tỷ lệ xóa mã và tần suất churn theo (repo, tệp, tuần).                                                                                                                                                                          | Cao         | UC-03                  |
 | FR-08  | Tính Entropy          | Tính Entropy chuẩn hóa theo (repo, tuần); tuần chỉ có một tệp thay đổi được gán 0.                                                                                                                                                                                     | Cao         | UC-02                  |
 | FR-09  | Xếp hạng rủi ro       | Huấn luyện hồi quy logistic, chấm điểm rủi ro cho tệp theo tuần và so với baseline Churn tuyệt đối.                                                                                                                                                                    | Cao         | UC-01, UC-08           |
 | FR-10  | Cập nhật gia tăng     | Khi có commit mới chỉ tính lại các (repo, tệp, tuần) bị ảnh hưởng và ghi bản ghi mới thay bản cũ.                                                                                                                                                                      | Cao         | UC-07                  |
 | FR-11  | Lưu trữ phân tích     | Lưu bản ghi cấp tệp và kết quả tính toán trong ClickHouse, kèm Materialized View tổng hợp theo ngày.                                                                                                                                                                   | Cao         | UC-01 đến UC-04        |
-| FR-12  | API đọc dữ liệu       | GET /risk-ranking (xếp hạng tệp theo repo và tuần), GET /entropy (chuỗi Entropy theo repo), GET /health (tình trạng pipeline). Có thể bổ sung một số API phục vụ hiển thị trong tương lai (ví dụ dữ liệu Churn theo tuần, hoạt động commit theo tuần và theo tác giả). | Cao         | UC-01 đến UC-04, UC-09 |
+| FR-12  | API đọc dữ liệu       | Cung cấp 7 endpoint `GET` chỉ đọc: `/repositories`, `/risk-ranking`, `/entropy`, `/churn-weekly`, `/commits-weekly`, `/authors`, `/health`.                                                                                                                            | Cao         | UC-01 đến UC-04, UC-09 |
 | FR-13  | Dashboard             | Hiển thị biểu đồ Entropy, Code Churn theo tuần, hoạt động commit theo tuần và theo tác giả, bảng xếp hạng rủi ro; làm mới định kỳ.                                                                                                                                     | Cao         | UC-01 đến UC-04        |
 | FR-14  | Lọc dữ liệu           | Chọn repository và khoảng thời gian để lọc dữ liệu hiển thị.                                                                                                                                                                                                           | Trung bình  | UC-05                  |
 | FR-15  | Giám sát pipeline     | Cung cấp tình trạng pipeline (thời điểm cập nhật cuối, số bản ghi) qua /health.                                                                                                                                                                                        | Trung bình  | UC-09                  |
@@ -630,7 +627,7 @@ Các ngưỡng định lượng dưới đây là đề xuất ban đầu và đ
 
 | **Mã** | **Nhóm**           | **Mô tả yêu cầu**                                                                                                                 |
 |--------|--------------------|-----------------------------------------------------------------------------------------------------------------------------------|
-| NFR-01 | Hiệu năng truy vấn | Thời gian phản hồi truy vấn dashboard dưới 100 ms trên dữ liệu đã tổng hợp trước.                                                 |
+| NFR-01 | Hiệu năng truy vấn | Thời gian phản hồi truy vấn dashboard (`p95`) dưới 100 ms trên dữ liệu đã tổng hợp trước.                                         |
 | NFR-02 | Độ trễ cập nhật    | Độ trễ từ lúc commit vào Kafka đến lúc truy vấn được trong ClickHouse dưới 5 phút.                                                |
 | NFR-03 | Thời gian xử lý    | Một lần chạy đầy đủ trên tập dữ liệu mục tiêu dưới khoảng 30 phút.                                                                |
 | NFR-04 | Độ ổn định         | Pipeline hoạt động liên tục, không gặp lỗi tràn bộ nhớ (OOM).                                                                     |
@@ -661,44 +658,48 @@ RTM liên kết mỗi yêu cầu với nguồn gốc (truy xuất ngược), mô
 | FR-11         | US-01 đến US-04        | Lưu trữ ClickHouse          | storage               | TC-02, TC-10    |
 | FR-12, FR-15  | US-01 đến US-04, US-09 | API đọc dữ liệu             | api                   | TC-07, TC-08    |
 | FR-13, FR-14  | US-01 đến US-05        | Dashboard và bộ lọc         | frontend              | TC-09           |
-| NFR-01        | Chỉ tiêu hiệu năng     | Truy vấn dưới 100 ms        | storage, api          | TC-10           |
+| NFR-01        | Chỉ tiêu hiệu năng     | Truy vấn p95 dưới 100 ms    | storage, api          | TC-10           |
 | NFR-02        | Chỉ tiêu hiệu năng     | Độ trễ dưới 5 phút          | toàn pipeline         | TC-11           |
+| NFR-03        | Chỉ tiêu hiệu năng     | Chạy đầy đủ dưới ~30 phút   | processing            | Bảng 4.4        |
 | NFR-04        | Chỉ tiêu hiệu năng     | Không lỗi OOM               | processing            | TC-12           |
 | NFR-05        | Tính đúng độ đo        | Khớp tính độc lập           | processing            | TC-03, TC-04    |
+| NFR-08        | Bảo trì                | Chia mô-đun, versioning, OpenAPI | toàn hệ thống    | TC-08, Bảng 3.2 |
+| NFR-09        | Triển khai             | Chạy qua Docker Compose     | deploy                | §3.3, §5.1 (`core`) |
+| NFR-10        | Mở rộng                | Mở rộng dữ liệu & số lõi    | processing            | Bảng 4.4        |
+| NFR-11        | An toàn dữ liệu        | Repo công khai, API chỉ đọc | ingestion, api        | TC-08, TC-13    |
 
 ## 2.3. Kiến trúc hệ thống
 
 ### 2.3.1. Kiến trúc tổng quan
 
-Hệ thống theo kiến trúc hướng sự kiện, gồm bốn tầng tương tác bất đồng bộ qua Kafka (Hình 2.2): (1) tầng thu thập: Ingestion Service dùng git và PyDriller đọc lịch sử, làm sạch và đẩy mỗi bản ghi (repo, commit, tệp) thành thông điệp JSON; (2) tầng trung chuyển: Apache Kafka chạy KRaft với một topic chứa cả lịch sử phát lại và commit mới; (3) tầng tính toán: Spark Structured Streaming khử trùng lặp, tính Churn và Entropy theo cửa sổ tuần, cùng một job Spark MLlib huấn luyện hồi quy logistic cho điểm rủi ro; (4) tầng lưu trữ và phục vụ: ClickHouse lưu dữ liệu, FastAPI cung cấp API đọc, React hiển thị dashboard. Việc tách tầng giúp thay thế từng thành phần mà không ảnh hưởng các thành phần khác.
+Hệ thống theo kiến trúc hướng sự kiện, gồm bốn tầng tương tác bất đồng bộ qua Kafka (Hình 2.2): (1) tầng thu thập: `ingestion` dùng `git log --numstat -z`, bộ phân tích Rust `churn-parser` và bước chuẩn hóa PySpark (`ingestion/normalization`) để tính `loc_after`, lọc nhiễu và đẩy sự kiện JSON (`commit`, `file_change`) lên Kafka; (2) tầng trung chuyển: Apache Kafka chạy KRaft với topic `commits.raw` chứa cả lịch sử phát lại và commit mới; (3) tầng tính toán (`processing`): Spark Structured Streaming (`processing/streaming`) khử trùng lặp và nạp idempotent vào bảng `file_changes`; tác vụ Spark batch/scoped (`processing/metrics_job`) tính Churn và Entropy theo `(repo, week_start)`; mô-đun Spark MLlib (`processing/ml`) phân loại nhãn `is_bugfix` (lưu Parquet trung gian tại `data/labels/commit_labels/`) và huấn luyện/chấm điểm rủi ro vào `file_week_risk`; kèm công cụ phụ trợ `tools/ch_sync` đồng bộ Parquet vào ClickHouse; (4) tầng lưu trữ và phục vụ: ClickHouse lưu 5 bảng phân tích, Materialized View và `_sync_ledger`, FastAPI cung cấp 7 endpoint chỉ đọc, React hiển thị dashboard. Việc tách tầng giúp thay thế từng thành phần mà không ảnh hưởng các thành phần khác.
 
 ```mermaid
 flowchart TB
     subgraph L1["Tầng thu thập (Ingestion)"]
-        R["Kho Git công khai<br/>(10–20 repository)"]
-        ING["Ingestion Service (Python)<br/>git clone / git fetch<br/>git log --numstat, PyDriller<br/>làm sạch và chuẩn hóa JSON"]
+        R["Kho Git công khai<br/>(bare mirror cục bộ)"]
+        ING["Ingestion (Python + Rust churn-parser + PySpark)<br/>git clone/fetch, trích xuất Parquet,<br/>khôi phục loc_after, làm sạch &amp; gửi Kafka"]
         R --> ING
     end
     subgraph L2["Tầng trung chuyển (Message Broker)"]
-        KFK["Apache Kafka (KRaft) – một topic<br/>lịch sử phát lại + commit mới"]
+        KFK["Apache Kafka (KRaft) – topic commits.raw<br/>2 loại event: commit &amp; file_change"]
     end
     subgraph L3["Tầng tính toán (Processing)"]
-        SSS["Spark Structured Streaming<br/>dropDuplicates, cửa sổ tuần + watermark<br/>Churn, Entropy, đặc trưng"]
-        NLP["Spark MLlib – NLP<br/>phân loại commit is_bugfix"]
-        RISK["Spark MLlib – Risk Model<br/>hồi quy logistic xếp hạng tệp"]
-        SSS --> NLP
-        SSS --> RISK
+        SSS["Spark Structured Streaming (STR-01)<br/>dropDuplicates, nạp idempotent file_changes"]
+        MET["Spark Batch / Scoped (MET-01)<br/>tính Churn &amp; Entropy theo (repo, week_start)"]
+        NLP["Spark MLlib – NLP (ML-01)<br/>nhãn is_bugfix → Parquet trung gian"]
+        RISK["Spark MLlib – Risk Model (ML-02..04)<br/>hồi quy logistic xếp hạng tệp"]
+        NLP --> RISK
     end
-    subgraph L4["Lưu trữ và phục vụ truy vấn (PTTK)"]
-        CH["ClickHouse<br/>5 bảng phân tích + Materialized View"]
-        API["API (FastAPI)<br/>GET /risk-ranking, /entropy, /health, ..."]
-        DASH["Dashboard (React)<br/>Entropy, Churn, commit, xếp hạng rủi ro"]
+    subgraph L4["Lưu trữ và phục vụ truy vấn"]
+        CH["ClickHouse<br/>5 bảng phân tích + MV + _sync_ledger"]
+        API["API (FastAPI)<br/>7 endpoint GET chỉ đọc"]
+        DASH["Dashboard (React)<br/>Entropy, Churn, commit, rủi ro &amp; /pipeline"]
         CH --> API --> DASH
     end
-    ING --> KFK --> SSS
-    SSS --> CH
-    NLP --> CH
-    RISK --> CH
+    ING --> KFK --> SSS --> CH
+    CH --> MET --> CH
+    CH --> RISK --> CH
 ```
 
 ***Hình 2.2. Kiến trúc tổng quan của hệ thống***
@@ -707,19 +708,23 @@ Các thành phần giao tiếp với nhau như Bảng 2.9.
 
 ***Bảng 2.9. Giao tiếp giữa các thành phần***
 
-| **Từ**                  | **Đến**                    | **Cách giao tiếp**                                 |
-|-------------------------|----------------------------|----------------------------------------------------|
-| Ingestion Service       | Kafka                      | Kafka producer, thông điệp JSON có schema_version  |
-| Kafka                   | Spark Structured Streaming | Nguồn dữ liệu Kafka của Structured Streaming       |
-| Spark Structured Streaming / Spark MLlib | ClickHouse | Ghi dữ liệu cấp tệp, nhãn `is_bugfix` và kết quả phân tích theo schema đã thống nhất |
-| FastAPI                 | ClickHouse                 | Truy vấn đọc qua client của ClickHouse             |
-| Dashboard (React)       | FastAPI                    | HTTP REST, dữ liệu JSON, làm mới định kỳ           |
+| **Từ**                              | **Đến**                    | **Cách giao tiếp**                                                                       |
+|-------------------------------------|----------------------------|------------------------------------------------------------------------------------------|
+| Ingestion (`KFK-01`)                | Kafka (`commits.raw`)      | Kafka producer (`acks=all`, idempotent), thông điệp JSON `commit` / `file_change`        |
+| Kafka                               | Spark Streaming (`STR-01`) | Nguồn Kafka Structured Streaming, nạp `file_changes` qua `ClickHouseSink` (`append_new`) |
+| ClickHouse / Parquet                | Spark (`MET-01`, `ML-04`)  | Đọc `file_changes` &amp; nhãn Parquet, ghi kết quả theo scope `(repo, week_start)` (`replace_scope`) |
+| Parquet (`tools/ch_sync`)           | ClickHouse                 | Công cụ phụ trợ đồng bộ lô an toàn qua staging và `_sync_ledger`                         |
+| FastAPI                             | ClickHouse                 | Truy vấn đọc qua `clickhouse-connect` (`LifoQueue` pool tại `127.0.0.1`)                 |
+| Dashboard (React)                   | FastAPI                    | HTTP REST (`GET`), dữ liệu JSON, làm mới thủ công &amp; thăm dò `/health` mỗi 60 giây       |
 
-### 2.3.2. Mô hình xử lý luồng với Spark Structured Streaming
+### 2.3.2. Mô hình xử lý luồng và cập nhật theo phạm vi tuần
 
-Spark đọc luồng bản ghi từ Kafka, nhóm theo cửa sổ thời gian tuần và theo (repo, tệp) để tính Churn; nhóm theo (repo, tuần) để tính Entropy chuẩn hóa. Watermark được dùng để kiểm soát trạng thái theo thời gian sự kiện của commit. Phương án mô phỏng realtime đang được nghiên cứu là duyệt commit đã sắp xếp theo thời gian tạo, ghi dữ liệu vào folder theo tuần và đóng batch tuần trước khi phát hiện commit thuộc tuần mới. Phương án này cùng các trường hợp commit đến muộn, đóng batch cuối và phục hồi khi xử lý lỗi được ghi trong `ghi_chu_ky_thuat.md`; chưa xem là cơ chế triển khai cuối cùng.
+Trong giai đoạn đầu, hệ thống dự kiến để Spark Structured Streaming vừa đọc Kafka vừa giữ trạng thái tuần bằng watermark và RocksDB State Store. Khi hiện thực và tối ưu trên máy cá nhân 16 GB RAM, đồ án tách rõ hai trách nhiệm để tránh phình state và bảo đảm tính tái lập:
 
-Vì xử lý có trạng thái, khi số lượng tệp và cửa sổ lớn, trạng thái mặc định trong bộ nhớ JVM có thể gây lỗi OOM; do đó cấu hình RocksDB State Store được chuẩn bị sẵn và bật khi cần:
+1. **Luồng `STR-01` (`processing/streaming`)**: Spark Structured Streaming đọc liên tục hoặc theo lô vi mô (`availableNow`) từ Kafka topic `commits.raw`, kiểm tra schema, đẩy bản ghi lỗi sang vùng cách ly (`quarantine`), `dropDuplicates` theo `(repo, commit_hash, file_path)` và nạp idempotent vào bảng `file_changes` trong ClickHouse.
+2. **Tác vụ tính toán theo phạm vi tuần (`processing/metrics_job` và `processing/ml`)**: Việc tính Code Churn, Entropy chuẩn hóa (`MET-01`) và chấm điểm rủi ro (`ML-04`) chạy theo batch hoặc cập nhật giới hạn trên đúng các cặp `(repo, week_start)` bị ảnh hưởng (bao gồm dữ liệu đến muộn).
+
+Cấu hình RocksDB State Store vẫn được giữ làm phương án dự phòng khi mở rộng sang stateful streaming dài hạn:
 
 > spark.sql.streaming.stateStore.providerClass=
 >
@@ -750,7 +755,10 @@ Vì máy phát triển chỉ có 16 GB RAM và phải chạy đồng thời Kafk
 
 Thông điệp Kafka có thể đến lặp do phát lại hoặc khởi động lại pipeline. Spark thực hiện `dropDuplicates` theo khóa `(repo, commit_hash, file_path)` trước khi ghi dữ liệu cấp tệp vào ClickHouse. `ReplacingMergeTree(updated_at)` là cơ chế chọn phiên bản mới nhất khi merge nền, không phải ràng buộc duy nhất tức thời và không thay thế deduplication ở Spark.
 
-Khi có commit mới, chỉ các tổ hợp `(repo, file_path, week_start)` bị ảnh hưởng được tính lại. Tuy nhiên, việc ghi lại một bản ghi vào bảng nguồn ClickHouse có thể kích hoạt Materialized View thêm lần nữa; MV không tự biết bản ghi đó là bản thay thế và có thể cộng lặp `added`/`deleted`. Vì vậy, không được kết luận rằng `dropDuplicates` ở Spark cộng với `ReplacingMergeTree` tự động làm cho mọi lần replay/nạp lại an toàn. Luồng ghi ClickHouse phải có chiến lược idempotency riêng (ví dụ staging rồi thay thế phạm vi dữ liệu xác định hoặc thiết kế aggregate có thể tái tạo); phương án cụ thể được ghi trong tài liệu ghi chú kỹ thuật và chốt trước khi triển khai.
+Ngoài ra, Materialized View `daily_activity_mv` chỉ chạy tại thời điểm `INSERT` vào `file_changes`: số commit dùng `uniqExactState` nên nạp lặp không làm sai, nhưng tổng số dòng thêm/xóa (`SimpleAggregateFunction(sum)`) sẽ bị cộng lặp nếu chèn lại bản ghi đã tồn tại. Do đó `storage/clickhouse/sink` triển khai cơ chế ghi idempotent theo hai lớp kèm sổ cái `_sync_ledger`:
+
+- Với `file_changes` (`STR-01`, `tools/ch_sync`): dùng chế độ `append_new` thực hiện `LEFT ANTI JOIN` qua bảng tạm `*_staging` để chỉ chèn các khóa `(repo, commit_hash, file_path)` chưa từng tồn tại, bảo đảm `daily_activity_mv` không cộng lặp.
+- Với `file_week_metrics`, `repo_week_entropy`, `file_week_risk` (`MET-01`, `ML-04`, `tools/ch_sync`): dùng chế độ `replace_scope` thay thế nguyên tử các partition tháng bị ảnh hưởng thông qua bảng tạm `*_staging` và `ALTER TABLE ... REPLACE PARTITION`, kết hợp tính lại toàn bộ lịch sử `repo_week_entropy` của repository.
 
 ## 2.4. Thiết kế cơ sở dữ liệu
 
@@ -762,12 +770,12 @@ Một bản ghi tương ứng với một tệp bị thay đổi trong một com
 
 | **Trường**                                | **Ý nghĩa**                                                                                                           |
 |-------------------------------------------|-----------------------------------------------------------------------------------------------------------------------|
-| `repo`, `commit_hash`, `file_path`         | Khóa logic của một tệp trong một commit; `repo` có dạng `owner/name`, `file_path` đã chuẩn hóa theo quy tắc ingestion |
-| `committed_at`                             | Thời điểm commit trong Git; chuẩn hóa UTC và dùng xác định tuần                                                   |
+| `repo`, `commit_hash`, `file_path`         | Khóa logic của một tệp trong một commit; `repo` chuẩn hóa dạng `owner_name`, `file_path` đã chuẩn hóa theo quy tắc ingestion |
+| `committed_at`                             | Thời điểm commit trong Git (author date `%aI`); chuẩn hóa UTC và dùng xác định tuần                                   |
 | `author_name`, `author_email`              | Tên hiển thị và định danh tác giả; dùng `author_email` để nhóm/đếm, không hiển thị email trên giao diện              |
-| `added_lines`, `deleted_lines`             | Số dòng thêm và xóa sau khi áp dụng bộ lọc nhiễu; là số nguyên không âm                                             |
-| `loc_after`                                | Ước lượng LOC sau commit; tính theo thứ tự lịch sử commit tại ingestion, không theo thứ tự Kafka nhận thông điệp   |
-| `is_bugfix`                                | Kết quả phân loại commit sửa lỗi bằng pipeline NLP/ML; là nhãn proxy có nhiễu, không phải ground truth              |
+| `added_lines`, `deleted_lines`             | Số dòng thêm và xóa sau khi áp dụng bộ lọc nhiễu; là số nguyên không âm (`UInt64`, tệp nhị phân giữ `NULL` ở parser và bị lọc trước Kafka) |
+| `loc_after`                                | Ước lượng LOC sau commit (`Nullable(Int64)`); tính theo chuỗi first-parent tại `ingestion/normalization`, đi kèm cờ `loc_confident` ở Kafka |
+| `is_bugfix`                                | `Nullable(UInt8)`; nhãn proxy do `ML-01` phân loại và xuất ra Parquet `data/labels/commit_labels/` (hiện giữ `NULL` trong `file_changes`) |
 | `churn_type`                               | Dự phòng Self/Interactive Churn; để trống trong phạm vi đồ án                                                      |
 | `schema_version`                           | Phiên bản schema của thông điệp Kafka                                                                               |
 | `updated_at`                                | Thời điểm ghi/cập nhật; dùng `DateTime64(3)` theo UTC khi triển khai ClickHouse                                     |
@@ -780,45 +788,46 @@ Lược đồ ClickHouse gồm năm bảng phân tích (Hình 2.3, Bảng 2.12),
 erDiagram
     file_changes {
         string repo PK
-        string file_path PK
         string commit_hash PK
+        string file_path PK
         datetime committed_at
         string author_name
         string author_email
-        int added_lines
-        int deleted_lines
-        int loc_after
-        bool is_bugfix
+        uint64 added_lines
+        uint64 deleted_lines
+        int64 loc_after
+        uint8 is_bugfix
         string churn_type
-        int schema_version
+        uint16 schema_version
         datetime64_3 updated_at
     }
     file_week_metrics {
         string repo PK
         date week_start PK
         string file_path PK
-        float churn_abs
-        float churn_rel
-        float delete_ratio
-        int churn_count
-        int n_authors
-        float entropy_contrib
+        uint64 churn_abs
+        float64 churn_rel
+        float64 delete_ratio
+        uint32 churn_count
+        uint32 n_authors
+        float64 entropy_contrib
         datetime64_3 updated_at
     }
     file_week_risk {
         string repo PK
         date week_start PK
         string file_path PK
-        float risk_score
+        float64 risk_score
         string model_version
         datetime64_3 updated_at
     }
     repo_week_entropy {
         string repo PK
         date week_start PK
-        int n_files
-        int total_churn
-        float entropy_norm
+        uint32 n_files
+        uint64 total_churn
+        float64 entropy_raw
+        float64 entropy_norm
         datetime64_3 updated_at
     }
     daily_activity {
@@ -826,9 +835,9 @@ erDiagram
         date day PK
         string author_email PK
         string author_name
-        int commits
-        int added
-        int deleted
+        AggregateFunction commits
+        SimpleAggregateFunction added
+        SimpleAggregateFunction deleted
     }
     file_changes }o--|| file_week_metrics : "Spark tổng hợp theo (repo, tệp, tuần)"
     file_changes }o--|| daily_activity : "Materialized View theo ngày"
@@ -847,18 +856,19 @@ erDiagram
 | file_changes      | ReplacingMergeTree(updated_at)               | Bản ghi thay đổi cấp tệp đã làm sạch; khóa `(repo, commit_hash, file_path)`, phân vùng tháng theo `committed_at` |
 | file_week_metrics | ReplacingMergeTree(updated_at)               | Churn, delete ratio, churn count, số tác giả và entropy contribution theo `(repo, week_start, file_path)`   |
 | file_week_risk    | ReplacingMergeTree(updated_at)               | `risk_score` và `model_version` theo `(repo, week_start, file_path)`                                        |
-| repo_week_entropy | ReplacingMergeTree(updated_at)               | `n_files`, `total_churn`, `entropy_norm` theo `(repo, week_start)`                                           |
-| daily_activity    | AggregatingMergeTree (qua Materialized View) | Hoạt động theo `(repo, day, author_email)`; kiểu aggregate state chi tiết để mở khi triển khai (DB-04)      |
+| repo_week_entropy | ReplacingMergeTree(updated_at)               | `n_files`, `total_churn`, `entropy_raw`, `entropy_norm` theo `(repo, week_start)`                          |
+| daily_activity    | AggregatingMergeTree (qua Materialized View) | Hoạt động theo `(repo, day, author_email)` dùng `AggregateFunction(uniqExact, String)` cho `commits` và `SimpleAggregateFunction(sum, UInt64)` cho `added`/`deleted` |
 
-Quy ước schema theo bản mô tả thiết kế CSDL tham khảo:
+Ngoài 5 bảng phân tích trên, `storage/clickhouse/init.sql` còn khởi tạo bảng nội bộ `_sync_ledger` (`MergeTree`) để theo dõi trạng thái batch idempotent (`batch_id`, `checksum`, `scope_hash`, `status`) và các bảng tạm `*_staging` phục vụ nạp `append_new` / `replace_scope`.
 
-- `week_start` là ngày thứ Hai của tuần chứa `committed_at` (`toMonday`); thời gian lưu theo UTC.
-- Các trường tỷ lệ/điểm `churn_rel`, `delete_ratio`, `entropy_norm` và `risk_score` dùng kiểu Float theo thang 0–1; `1.0` tương ứng 100%. `entropy_contrib` là thành phần Entropy, không mặc định là phần trăm.
-- `n_authors` đếm distinct `author_email`; `author_name` chỉ dùng hiển thị. Khóa logic `daily_activity` là `(repo, day, author_email)`.
-- `repo_week_entropy.n_files` đếm số `file_path` khác nhau tham gia phép tính; `total_churn` là tổng `churn_abs` của các tệp đó và phải được giữ nhất quán với `file_week_metrics`.
-- `recent_bugfix_frequency` là đặc trưng được tính trong Spark MLlib từ lịch sử, không thêm thành cột riêng vào `file_week_metrics` (DB-01).
-- `file_week_risk` lưu `risk_score`, `model_version` và `updated_at`; `risk_score` nằm trong miền 0–1 nhưng không mặc định là xác suất lỗi đã hiệu chuẩn. Hệ số/artifact mô hình ưu tiên lưu ngoài ClickHouse; nơi lưu cụ thể và convention versioning còn cần chốt (DB-02).
-- Các lựa chọn chưa chốt về kiểu aggregate state, cách chọn `author_name`, định nghĩa `delete_ratio`, `churn_count`, `churn_rel` khi `loc_after = 0`, Entropy khi tuần không có tệp thay đổi và convention `model_version` được quản lý trong `ghi_chu_ky_thuat.md`; không xem các lựa chọn này là quyết định đã hoàn tất.
+Quy ước schema đã chốt và hiện thực trong mã nguồn:
+
+- `week_start` là ngày thứ Hai của tuần chứa `committed_at` (`toMonday`); thời gian lưu theo UTC (`DateTime64(3, 'UTC')`).
+- `churn_rel` có thể đạt giá trị dương bất kỳ hoặc `NULL` khi `loc_after <= 0` hay `NULL`; `delete_ratio = sum(deleted_lines) / churn_abs` nằm trong đoạn `[0, 1]` (`NULL` khi `churn_abs = 0`); `entropy_norm` thuộc `[0, 1]` (`n_files = 0 -> NULL`, `n_files = 1 -> 0.0`); `risk_score` thuộc `[0, 1]`. `entropy_contrib` là thành phần Entropy ($-p_i \log_2 p_i$).
+- `n_authors` đếm distinct `author_email`; `author_name` dùng `argMax` hoặc hiển thị theo ngày. Khóa logic `daily_activity` là `(repo, day, author_email)`.
+- `repo_week_entropy.n_files` đếm số `file_path` khác nhau có `churn_abs > 0` tham gia phép tính; `total_churn` là tổng `churn_abs` của các tệp đó và luôn đồng bộ với `file_week_metrics`.
+- `recent_bugfix_frequency` là đặc trưng được tính trong Spark MLlib (`ML-02`/`ML-04`) từ nhãn `data/labels/commit_labels/` (mặc định nếu thiếu thì `is_bugfix` trong `file_changes` là `NULL`), không thêm cột riêng vào `file_week_metrics`.
+- `file_week_risk` lưu `risk_score`, `model_version` và `updated_at`; `risk_score` nằm trong miền `0–1` nhưng không mặc định là xác suất lỗi đã hiệu chuẩn. Hệ số và artifact mô hình được lưu ngoài ClickHouse tại `data/models/` theo quy ước đặt tên `<model_type>-<YYYYMMDD>-<NNN>`.
 
 Qua rà soát lược đồ, các điểm sau được lưu ý khi thiết kế:
 
@@ -878,22 +888,21 @@ Qua rà soát lược đồ, các điểm sau được lưu ý khi thiết kế:
 
 ### 2.5.1. Luồng nạp dữ liệu và cập nhật gia tăng
 
-Hình 2.4 mô tả luồng xử lý khi có commit mới. Hệ thống chạy git fetch định kỳ trên từng repository; nếu không có commit mới thì chờ chu kỳ tiếp theo. Nếu có, hệ thống trích xuất thay đổi theo tệp, lọc nhiễu, đóng gói JSON có schema_version và gửi vào Kafka. Spark đọc Kafka, khử trùng lặp theo (repo, commit_hash, file_path), xác định các tổ hợp (repo, tệp, tuần) bị ảnh hưởng, tính lại Churn, Entropy và đặc trưng, chấm điểm rủi ro bằng mô hình đã huấn luyện rồi ghi vào ClickHouse. Cuối cùng API và dashboard đọc được kết quả mới.
+Hình 2.4 mô tả luồng xử lý khi có commit mới. Hệ thống chạy `git fetch` trên từng repository; nếu không có commit mới thì dừng hoặc chờ lần chạy tiếp theo. Nếu có, `ING-01` trích xuất delta bằng `git log --numstat -z` qua bộ phân tích Rust `churn-parser`, `ING-02` ghép delta, khôi phục `loc_after` theo chuỗi first-parent và lọc nhiễu, rồi `KFK-01` đóng gói JSON (`commit` và `file_change`) có `schema_version` gửi vào Kafka `commits.raw`. Spark Structured Streaming (`STR-01`) đọc Kafka, `dropDuplicates` theo `(repo, commit_hash, file_path)` và nạp idempotent vào `file_changes` (`append_new`). Tiếp đó, `MET-01` tính lại Churn và Entropy cho các `(repo, week_start)` bị ảnh hưởng, `ML-04` chấm điểm rủi ro và ghi vào ClickHouse (`replace_scope`). Cuối cùng API và dashboard đọc được kết quả mới.
 
 ```mermaid
 flowchart TD
-    START([Bắt đầu]) --> A["Chạy git fetch định kỳ trên từng repository"]
+    START([Bắt đầu]) --> A["Chạy git fetch trên từng repository (ING-01)"]
     A --> B{"Có commit mới?"}
-    B -- "Không (chờ chu kỳ kế tiếp)" --> A
-    B -- "Có" --> C["Trích xuất thay đổi theo tệp<br/>(git log --numstat / PyDriller)"]
-    C --> D["Lọc nhiễu: tệp nhị phân, khoảng trắng, merge,<br/>tệp sinh tự động, tài khoản bot"]
-    D --> E["Đóng gói JSON (schema_version)<br/>và gửi vào Kafka"]
-    E --> F["Spark đọc Kafka; dropDuplicates theo<br/>(repo, commit_hash, file_path)"]
-    F --> G["Xác định tập (repo, tệp, tuần) bị ảnh hưởng"]
-    G --> H["Tính lại Churn, Entropy và đặc trưng"]
-    H --> I["Chấm điểm rủi ro bằng mô hình logistic đã huấn luyện"]
-    I --> J["Ghi ClickHouse (ReplacingMergeTree)<br/>rồi API/Dashboard đọc kết quả mới"]
-    J --> FINISH([Kết thúc])
+    B -- "Không" --> FINISH
+    B -- "Có" --> C["Trích xuất delta bằng git log --numstat -z<br/>&amp; Rust churn-parser (ING-01)"]
+    C --> D["Khôi phục loc_after theo first-parent &amp; lọc nhiễu:<br/>tệp nhị phân, 0/0, merge, tệp sinh tự động, bot (ING-02)"]
+    D --> E["Đóng gói JSON (commit, file_change, schema_version)<br/>gửi vào Kafka topic commits.raw (KFK-01)"]
+    E --> F["Spark Streaming (STR-01): dropDuplicates theo<br/>(repo, commit_hash, file_path) &amp; nạp file_changes (append_new)"]
+    F --> G["MET-01: tính lại Churn &amp; Entropy cho các<br/>(repo, week_start) bị ảnh hưởng (replace_scope)"]
+    G --> H["ML-04: chấm điểm rủi ro bằng mô hình logistic<br/>đã huấn luyện &amp; ghi file_week_risk (replace_scope)"]
+    H --> I["API (FastAPI) &amp; Dashboard (React) đọc kết quả mới"]
+    I --> FINISH([Kết thúc])
 ```
 
 ***Hình 2.4. Luồng nạp dữ liệu và cập nhật gia tăng***
@@ -904,11 +913,11 @@ flowchart TD
 
 - Với mỗi (repo, tệp, tuần) tính Churn tuyệt đối, Churn tương đối, tần suất churn, số tác giả và đóng góp vào Entropy.
 
-- Đổi mỗi đặc trưng thành hạng phần trăm trong từng repository.
+- Đổi mỗi đặc trưng thành hạng phần trăm (`percent_rank`) trong từng cặp `(repo, week_start)` trên các giá trị hợp lệ (`NOT NULL`).
 
 - Huấn luyện hồi quy logistic bằng Spark MLlib trên giai đoạn trước; đánh giá precision@k và tương quan hạng trên giai đoạn sau.
 
-- So sánh với baseline là Churn tuyệt đối; ghi hệ số mô hình và điểm rủi ro vào ClickHouse.
+- So sánh với baseline là Churn tuyệt đối; lưu artifact/hệ số mô hình tại `data/models/` và ghi điểm rủi ro vào bảng `file_week_risk` của ClickHouse.
 
 ### 2.5.3. Trình tự xem bảng xếp hạng rủi ro
 
@@ -934,7 +943,7 @@ sequenceDiagram
 
 ## 2.6. Thiết kế giao diện
 
-Giao diện gồm một trang dashboard duy nhất (Hình 2.6): thanh bộ lọc (repository, khoảng tuần) ở trên cùng, bốn biểu đồ ở giữa và bảng xếp hạng rủi ro ở dưới. Các thành phần giao diện và nguồn dữ liệu được nêu ở Bảng 2.13.
+Giao diện gồm trang Dashboard chính (`/`) (Hình 2.6) với thanh bộ lọc (repository, khoảng tuần, tuần xem rủi ro), các thẻ KPI tổng hợp, bốn biểu đồ và bảng xếp hạng rủi ro tệp (kèm ngăn kéo chi tiết), cùng trang Giám sát dữ liệu (`/pipeline`) hiển thị trạng thái từ `/health`. Các thành phần giao diện và nguồn dữ liệu được nêu ở Bảng 2.13.
 
 ```mermaid
 flowchart TB
@@ -961,12 +970,12 @@ flowchart TB
 
 | **Thành phần**       | **Nội dung**                                        | **Nguồn dữ liệu**    | **Yêu cầu**  |
 |----------------------|-----------------------------------------------------|----------------------|--------------|
-| Thanh bộ lọc         | Chọn repository, từ tuần, đến tuần                  | Danh sách repository | FR-14        |
-| Biểu đồ Entropy      | Entropy chuẩn hóa theo tuần                         | GET /entropy         | FR-08, FR-13 |
-| Biểu đồ Code Churn   | Dòng thêm/xóa theo tuần                             | API bổ sung (FR-12)  | FR-07, FR-13 |
-| Hoạt động commit     | Số commit theo tuần và theo tác giả                 | API bổ sung (FR-12)  | FR-13        |
-| Bảng xếp hạng rủi ro | Hạng, tệp, điểm rủi ro, Churn tương đối, số tác giả | GET /risk-ranking    | FR-09, FR-13 |
-| Chỉ báo cập nhật     | Thời điểm cập nhật lần cuối                         | GET /health          | FR-15        |
+| Thanh bộ lọc         | Chọn repository, từ tuần, đến tuần, tuần xem rủi ro | GET /repositories    | FR-14               |
+| Biểu đồ Entropy      | Entropy chuẩn hóa theo tuần                         | GET /entropy         | FR-08, FR-12, FR-13 |
+| Biểu đồ Code Churn   | Dòng thêm/xóa theo tuần                             | GET /churn-weekly    | FR-07, FR-12, FR-13 |
+| Hoạt động commit     | Số commit theo tuần và theo tác giả (top N)         | GET /commits-weekly, GET /authors | FR-12, FR-13 |
+| Bảng xếp hạng rủi ro | Hạng, tệp, điểm rủi ro, Churn, số tác giả           | GET /risk-ranking    | FR-09, FR-12, FR-13 |
+| Chỉ báo cập nhật     | Thời điểm cập nhật lần cuối &amp; trang `/pipeline`     | GET /health          | FR-15               |
 
 # CHƯƠNG 3: XÂY DỰNG HỆ THỐNG
 
@@ -979,9 +988,9 @@ Chương này trình bày môi trường phát triển, cấu trúc dự án, m�
 | **Hạng mục**     | **Công cụ**                                                    |
 |------------------|----------------------------------------------------------------|
 | Hệ điều hành     | Windows 11                                                     |
-| Ngôn ngữ         | Python (ingestion, Spark job, API); TypeScript (dashboard)     |
-| Hạ tầng          | Docker, Docker Compose (Kafka chế độ KRaft, Spark, ClickHouse) |
-| Xử lý dữ liệu    | Apache Spark (Structured Streaming, MLlib), Apache Kafka       |
+| Ngôn ngữ         | Python (ingestion, Spark job, API); Rust (`churn-parser`); TypeScript (dashboard) |
+| Hạ tầng          | Docker, Docker Compose (profile `core`: Kafka chế độ KRaft, ClickHouse); Spark chạy local |
+| Xử lý dữ liệu    | Apache Spark (Structured Streaming &amp; Batch, MLlib), Apache Kafka                 |
 | Cơ sở dữ liệu    | ClickHouse                                                     |
 | Front-end        | React, Recharts                                                |
 | Quản lý mã nguồn | Git/GitHub                                                     |
@@ -994,56 +1003,65 @@ Mã nguồn được chia thành các thư mục tách biệt theo trách nhiệ
 
 > project/
 >
-> ├── ingestion/ \# thu thập: git clone/fetch, trích xuất, làm sạch, gửi Kafka
+> ├── ingestion/ \# thu thập: git clone/fetch, Rust `churn-parser`, chuẩn hóa LOC/lọc, gửi Kafka
 >
-> ├── processing/ \# Spark: Churn, Entropy, khử trùng lặp; job MLlib
+> ├── processing/ \# Spark: streaming nạp `file_changes`, `metrics_job` (Churn/Entropy), `ml` (MLlib)
 >
-> ├── storage/ \# schema dữ liệu, DDL ClickHouse và Materialized View
+> ├── storage/ \# schema dữ liệu, DDL ClickHouse, Materialized View và sink idempotent
 >
-> ├── api/ \# FastAPI
+> ├── tools/ \# công cụ phụ trợ đồng bộ Parquet → ClickHouse (`ch_sync`)
 >
-> ├── frontend/ \# dashboard React + TypeScript
+> ├── api/ \# FastAPI (7 endpoint GET chỉ đọc)
 >
-> ├── deploy/ \# Docker Compose (profile core, streaming)
+> ├── frontend/ \# dashboard React + TypeScript (MVVM)
 >
-> ├── docs/ \# SRS, RTM, thiết kế, test cases (Markdown)
+> ├── deploy/ \# Docker Compose (profile `core`: Kafka, ClickHouse)
 >
-> └── config/ \# danh sách repository theo dõi
+> ├── docs/ \# tài liệu phân tích thiết kế (`Phan_tich_thiet_ke_he_thong.md`) và task pack (`agent-tasks/`)
+>
+> └── config/ \# danh sách repository theo dõi và quy tắc làm sạch
 
 ***Bảng 3.2. Ý nghĩa các thư mục của dự án***
 
-| **Thư mục** | **Ý nghĩa**                                                                            |
-|-------------|----------------------------------------------------------------------------------------|
-| ingestion   | Dịch vụ thu thập: đọc lịch sử Git, lọc nhiễu, đóng gói JSON và gửi vào Kafka.          |
-| processing  | Các tác vụ Spark: khử trùng lặp, tính Churn, Entropy; job huấn luyện hồi quy logistic. |
-| storage     | Quy ước schema dữ liệu và DDL ClickHouse (bảng, Materialized View).                     |
-| api         | API đọc dữ liệu (FastAPI) và tài liệu OpenAPI tự sinh.                                 |
-| frontend    | Giao diện dashboard (React, TypeScript).                                               |
-| deploy      | Tệp Docker Compose chia profile core và streaming.                                     |
-| docs        | Tài liệu đặc tả (SRS), RTM, thiết kế, test cases viết bằng Markdown.                   |
-| config      | Tệp cấu hình danh sách repository.                                                     |
+| **Thư mục** | **Ý nghĩa**                                                                                                 |
+|-------------|-------------------------------------------------------------------------------------------------------------|
+| ingestion   | Thu thập lịch sử Git, trích xuất Parquet bằng Rust `churn-parser`, khôi phục LOC, làm sạch và gửi Kafka.   |
+| processing  | Tác vụ Spark: `streaming` nạp `file_changes`, `metrics_job` tính Churn/Entropy theo scope, `ml` huấn luyện/chấm điểm rủi ro. |
+| storage     | Quy ước schema, DDL ClickHouse (`init.sql`), Materialized View và sink idempotent (`_sync_ledger`).         |
+| tools       | Công cụ đồng bộ lô từ Parquet vào ClickHouse (`tools/ch_sync`) kèm kiểm tra checksum và manifest.          |
+| api         | API đọc dữ liệu (FastAPI, 7 endpoint `GET`) và tài liệu OpenAPI tự sinh.                                    |
+| frontend    | Giao diện dashboard (React, TypeScript, Recharts) theo mô hình MVVM.                                        |
+| deploy      | Tệp Docker Compose cho hạ tầng lõi (`profile core`: Kafka KRaft, ClickHouse).                               |
+| docs        | Tài liệu phân tích – thiết kế – kiểm thử duy nhất và thư mục task pack (`agent-tasks/`).                    |
+| config      | Tệp cấu hình danh sách repository (`repos.yaml`) và quy tắc làm sạch (`cleaning_rules.yaml`).              |
 
 ## 3.3. Môi trường triển khai thử nghiệm
 
-Hệ thống được triển khai thử nghiệm trên một máy cá nhân chạy Windows 11, bộ xử lý Intel thế hệ 11, RAM 16 GB, ổ SSD 500 GB, card đồ họa RTX 3050 (hệ thống không sử dụng GPU). Các dịch vụ chạy bằng Docker Compose, chia thành hai profile (core và streaming) để giảm tải bộ nhớ. Do RAM giới hạn, số repository và khoảng lịch sử được giữ ở mức vừa phải (10–20 repository), các sự cố về bộ nhớ được dự liệu ở Bảng 2.10. Dữ liệu thử nghiệm chưa được xác định.
+Hệ thống được triển khai thử nghiệm trên một máy cá nhân chạy Windows 11, bộ xử lý Intel thế hệ 11, RAM 16 GB, ổ SSD 500 GB, card đồ họa RTX 3050 (hệ thống không sử dụng GPU). Hạ tầng lõi gồm Kafka (`apache/kafka:3.8.0`) và ClickHouse (`clickhouse/clickhouse-server:24.3`) chạy bằng Docker Compose qua profile `core`; các job Spark (chế độ `local`), FastAPI và React chạy trực tiếp trên host để giảm tải bộ nhớ. Tập cấu hình gồm 10 repository mã nguồn mở trong `config/repos.yaml`; tập dữ liệu thử nghiệm đã nạp và kiểm chứng trên ClickHouse gồm **9 repository** với tổng cộng **3.439.942** bản ghi (các sự cố về bộ nhớ được dự liệu ở Bảng 2.10).
 
 ## 3.4. Hiện thực các thành phần chính
 
-### 3.4.1. Tính độ đo bằng Spark Structured Streaming
+### 3.4.1. Thu thập, xử lý luồng và tính độ đo bằng Apache Spark
 
-Spark đọc topic Kafka, phân tích JSON theo schema có phiên bản và `dropDuplicates` theo khóa `(repo, commit_hash, file_path)`. Spark tính Churn, Entropy, các đặc trưng và kết quả ML, sau đó ghi dữ liệu cấp tệp cùng kết quả phân tích trực tiếp vào ClickHouse để API truy vấn. `recent_bugfix_frequency` được tính trong Spark MLlib từ dữ liệu lịch sử, không lưu thành cột riêng trong `file_week_metrics` theo DB-01. Các điểm chưa chốt về scoring, artifact và tính idempotent được liệt kê trong `ghi_chu_ky_thuat.md`.
+- **Nạp luồng (`processing/streaming`, `STR-01`)**: Spark Structured Streaming đọc topic Kafka `commits.raw`, phân tích JSON theo `schema_version = 1`, cách ly bản ghi lỗi/binary sang vùng `quarantine`, `dropDuplicates` theo khóa `(repo, commit_hash, file_path)` và ghi vào `file_changes` của ClickHouse bằng `ClickHouseSink` (chế độ `append_new` chống cộng lặp `daily_activity_mv`).
+- **Tính độ đo theo phạm vi tuần (`processing/metrics_job`, `MET-01`)**: Tính Churn và Entropy chuẩn hóa theo cặp `(repo, week_start)` bị ảnh hưởng và cập nhật ClickHouse qua `replace_scope` (hoặc đồng bộ từ Parquet bằng `tools/ch_sync`).
+- **Học máy xếp hạng rủi ro (`processing/ml`, `ML-01`..`ML-04`)**: `ML-01` gán nhãn `is_bugfix` ra Parquet `data/labels/commit_labels/`; `ML-02`..`ML-04` dựng đặc trưng có cửa sổ đệm 4 tuần chống rò rỉ dữ liệu, chuẩn hóa `percent_rank` theo `(repo, week_start)`, lưu artifact mô hình ở `data/models/` và ghi điểm rủi ro vào `file_week_risk`.
 
 ### 3.4.2. API đọc dữ liệu
 
-API gồm các endpoint chỉ đọc, có tài liệu OpenAPI tự sinh bởi FastAPI (Bảng 3.3). Một số API phục vụ hiển thị có thể được bổ sung trong tương lai (xem FR-12).
+API gồm 7 endpoint `GET` chỉ đọc (`api/app/main.py`), dùng connection pool (`LifoQueue`) kết nối tới ClickHouse (`127.0.0.1`), ẩn `author_email` thông qua `opaque_author_id`, và có tài liệu OpenAPI tự sinh bởi FastAPI (Bảng 3.3).
 
 ***Bảng 3.3. Các endpoint của API***
 
-| **Endpoint**      | **Tham số**       | **Kết quả**                                  |
-|-------------------|-------------------|----------------------------------------------|
-| GET /risk-ranking | repo, week, limit | Danh sách tệp xếp theo điểm rủi ro giảm dần  |
-| GET /entropy      | repo, from, to    | Chuỗi (tuần, Entropy chuẩn hóa)              |
-| GET /health       | không             | Tình trạng pipeline, thời điểm cập nhật cuối |
+| **Endpoint**        | **Tham số**                       | **Kết quả**                                                                 |
+|---------------------|-----------------------------------|-----------------------------------------------------------------------------|
+| GET /repositories   | không                             | Danh sách repository cấu hình và phạm vi tuần dữ liệu có sẵn               |
+| GET /risk-ranking   | repo, week, limit                 | Danh sách tệp xếp theo điểm rủi ro giảm dần (kèm Churn, số tác giả)         |
+| GET /entropy        | repo, from, to                    | Chuỗi theo tuần gồm `n_files`, `total_churn`, `entropy_raw`, `entropy_norm` |
+| GET /churn-weekly   | repo, from, to                    | Chuỗi tổng hợp `added`, `deleted`, `churn_abs` theo tuần                    |
+| GET /commits-weekly | repo, from, to                    | Chuỗi số `commits` và `bugfix_commits` (nếu có nhãn trong ClickHouse)       |
+| GET /authors        | repo, from, to, limit             | Top tác giả theo số commit (`author_id` ẩn danh, `author_name`, dòng thêm/xóa) |
+| GET /health         | không                             | Tình trạng API, kết nối ClickHouse, độ mới pipeline và số bản ghi 5 bảng    |
 
 # CHƯƠNG 4: KIỂM THỬ
 
@@ -1066,8 +1084,6 @@ Các giá trị mục tiêu cụ thể cho thông lượng được đặt sau k
 ## 4.2. Thiết kế test cases
 
 Các ca kiểm thử được thiết kế bám theo RTM (Bảng 2.8) và trình bày ở Bảng 4.2.
-
-## 4.2. Thiết kế test cases (tiếp)
 
 ***Bảng 4.2. Danh sách ca kiểm thử***
 
@@ -1099,7 +1115,7 @@ Quá trình kiểm thử hệ thống được thực hiện ngày 18/12/2026 tr
 | **Mã** | **Yêu cầu** | **Kết quả quan sát thực tế** | **Đánh giá** | **Ghi chú / Hạn chế** |
 |---|---|---|---|---|
 | TC-01 | FR-04 | `tests/processing/test_cleaning.py` (4/4 pass) và bộ chuẩn hóa `ING-02` lọc đúng tệp nhị phân, dòng `0/0`, merge commit, lockfile/vendor/generated, bot và mốc thời gian | Đạt một phần | Phần phát hiện thay đổi chỉ khoảng trắng và gộp đường dẫn đổi tên (`--no-renames`) được hoãn sang giai đoạn sau theo quyết định `DEC-29` (`GAP-19`) |
-| TC-02 | FR-06, NFR-06 | Gửi lặp 1.000 bản ghi 2 lần (2.000 sự kiện) qua Kafka → Spark Structured Streaming → ClickHouse: `file_changes FINAL` còn đúng **1.000** dòng (1.000 khóa duy nhất), `daily_activity` giữ đúng `added = 5.000`, `deleted = 2.000` | Đạt | Không phát sinh bản ghi trùng khóa và không cộng lặp Materialized View |
+| TC-02 | FR-06, NFR-06 | Gửi lặp 1.000 bản ghi 2 lần (2.000 sự kiện) qua Kafka → Spark Structured Streaming → ClickHouse (trên database kiểm thử cô lập): `file_changes FINAL` còn đúng **1.000** dòng (1.000 khóa duy nhất), `daily_activity` giữ đúng `added = 5.000`, `deleted = 2.000` | Đạt | Không phát sinh bản ghi trùng khóa và không cộng lặp Materialized View |
 | TC-03 | FR-07, NFR-05 | Chạy trọn luồng `ING-01` → `churn-parser` → `ING-02` → `MET-01` trên repo Git 300 commit (gồm merge + rename): **46/46** dòng tuần khớp 100% script tính độc lập; **299/299** giá trị `loc_after` khớp `git show` | Đạt | Trên repo nhỏ dài hạn có rename, `--no-renames` sẽ tách lịch sử tệp mới thành chuỗi mới |
 | TC-04 | FR-08, NFR-05 | `tests/processing/test_entropy.py` (4/4 pass): tuần `n=1` cho `0,0`, tuần `n` tệp churn đều cho `1,0`, tuần `n=0` giữ `NULL`, tổng `entropy_contrib` khớp `entropy_raw` và khớp script độc lập | Đạt | — |
 | TC-05 | FR-03, FR-10 | Tạo 3 commit mới ở tuần `2026-03-09`: `ING-01 --mode incremental` trích xuất đúng 3 commit, `ING-02` ghép delta trước khi tính LOC, `MET-01` cập nhật đúng tuần `2026-03-09` (`churn_count = 3`), các tuần cũ không đổi | Đạt | `KFK-01 --mode incremental` hiện đọc lại normalized feed của repo và dựa vào chống trùng ở tầng sau |
@@ -1155,7 +1171,7 @@ Bên cạnh các kết quả đạt được, hệ thống vẫn còn một số
 1. **Xử lý thay đổi chỉ khoảng trắng và tệp đổi tên (`FR-04`, `GAP-19`):** Bước chuẩn hóa hiện giữ `--no-renames` và lọc dòng `0/0` theo quyết định `DEC-29`; chưa phân tích diff để loại bỏ các thay đổi thuần khoảng trắng và chưa ghép chuỗi đổi tên về cùng một định danh tệp. Điều này có thể làm tách lịch sử và gây sai số `loc_after` trên các tệp đổi tên nhiều lần ở lịch sử dài.
 2. **Kiểm chứng thực nghiệm còn giới hạn phạm vi (`TC-09`, `TC-12`, nhãn `is_bugfix`):**
    - Chưa chạy soak test luồng streaming liên tục đủ 2 giờ cho `TC-12` (mới kiểm chứng tải `4,54 triệu` bản ghi trong `12,6 giây`).
-   - Chưa thực hiện gán nhãn thủ công ~200 commit để đánh giá độc lập độ chính xác của bộ phân loại `is_bugfix` (`ML-01`); nhãn hiện tại vẫn là nhãn proxy từ từ khóa yếu.
+   - Chưa thực hiện gán nhãn thủ công ~200 commit để đánh giá độc lập độ chính xác của bộ phân loại `is_bugfix` (`ML-01`); nhãn hiện tại vẫn là nhãn proxy từ từ khóa yếu. Ngoài ra, nhãn `is_bugfix` hiện xuất ra Parquet `data/labels/commit_labels/` (chưa ghi ngược vào `file_changes.is_bugfix` trong ClickHouse) nên `GET /commits-weekly` trả `bugfix_commits: null`.
    - Giao diện `frontend/` đã kiểm thử đầy đủ trên mock và unit test, nhưng trên máy thử nghiệm hiện tại chưa cài lại `node_modules` để kiểm tra tương tác trình duyệt trực tiếp với API thật (`TC-09`).
 3. **Đóng gói và vận hành (`GAP-24`, `KFK-01`):** `deploy/docker-compose.yml` mới đóng gói profile `core` (Kafka, ClickHouse); các job Spark, API và frontend vẫn chạy trực tiếp trên host. Cờ `--mode incremental` của `KFK-01` hiện vẫn phát lại toàn bộ normalized feed của repository và dựa vào cơ chế chống trùng ở tầng sau.
 4. **Giới hạn phần cứng đơn nút (`NFR-10`):** Các bài đo hiệu năng và mở rộng mới thực hiện trên một máy cá nhân 16 GB RAM (tăng tốc `1,24×` từ 1 lên 4 lõi), chưa kiểm chứng trên cụm Spark/ClickHouse phân tán nhiều node.

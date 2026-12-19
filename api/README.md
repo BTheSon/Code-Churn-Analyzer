@@ -1,6 +1,6 @@
 # Backend API — Code Churn Analyzer
 
-Ứng dụng FastAPI chỉ đọc dữ liệu phân tích từ ClickHouse theo hợp đồng đã chốt tại [docs/plans/frontend-api-contract.md](../docs/plans/frontend-api-contract.md).
+Ứng dụng FastAPI chỉ đọc dữ liệu phân tích từ ClickHouse theo đặc tả API tại [docs/Phan_tich_thiet_ke_he_thong.md](../docs/Phan_tich_thiet_ke_he_thong.md).
 
 ## 1. Cài đặt môi trường
 
@@ -14,7 +14,7 @@ python -m venv api/.venv
 
 | Biến | Mặc định | Mô tả |
 |---|---|---|
-| `CLICKHOUSE_HOST` | `localhost` | Địa chỉ ClickHouse HTTP |
+| `CLICKHOUSE_HOST` | `127.0.0.1` | Địa chỉ ClickHouse HTTP |
 | `CLICKHOUSE_HTTP_PORT` | `8123` | Cổng ClickHouse HTTP |
 | `CLICKHOUSE_USER` | `default` | Tài khoản ClickHouse |
 | `CLICKHOUSE_PASSWORD` | `""` | Mật khẩu ClickHouse |

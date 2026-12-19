@@ -4,10 +4,7 @@
 tính `loc_after`, làm sạch dữ liệu, tính churn và entropy theo tuần, xuất báo cáo, kiểm chứng
 và chạy benchmark skew.
 
-Mã nguồn hiện có **entry point batch** (loc/cleaning/metrics/report) và **một job
-Structured Streaming** (STR-01: Kafka `commits.raw` → ClickHouse `file_changes`). Chưa có
-metrics/ML chạy streaming; các phần đó vẫn là batch. Tài liệu này mô tả đúng những gì mã
-nguồn đang làm.
+Mã nguồn hiện có **entry point batch** (`loc`/`cleaning`/`metrics`/`report`), **job tính metrics theo scope** (`processing.metrics_job`), **pipeline MLlib** (`processing.ml`: `ML-01..ML-04`) và **job Structured Streaming** (`STR-01`: Kafka `commits.raw` → ClickHouse `file_changes`). Tính metrics/ML chạy ở chế độ batch/scoped; tài liệu này mô tả đúng những gì mã nguồn đang làm.
 
 ---
 
@@ -1008,7 +1005,7 @@ Gợi ý thứ tự: chạy `benchmark_skew` trước `report_data` để báo c
   `added/deleted` NULL hoặc âm) được ghi vào
   `data/streaming_quarantine/batch_id=<id>/` dạng JSON; không làm chết query.
 - `file_change` hợp lệ: dedupe theo `(repo, commit_hash, file_path)` trong micro-batch.
-- `commit` event: chỉ đếm/log; chưa dùng vì GAP-06 (label transport) chưa chốt.
+- `commit` event: chỉ đếm/log; nhãn `is_bugfix` được xử lý tách biệt ở `processing.ml` và xuất ra Parquet `data/labels/commit_labels/` (DEC-24).
 - Không dùng watermark, không finalize tuần (DEC-21). Event sửa cùng khóa không được cập nhật
   bởi STR-01; scoped recompute/upsert xử lý sau.
 - `batch_id` ghi ledger: `spark:<query_name>:<batchId>`; scope theo các tháng có trong batch.
@@ -1194,7 +1191,7 @@ Các việc sau **không** do `processing/` đảm nhiệm:
   late event xử lý bằng recompute scoped qua `processing.metrics_job`.
 - Định nghĩa schema/bảng và ghi ClickHouse trực tiếp → thuộc `storage/`; `processing.streaming`
   chỉ gọi `storage.clickhouse.sink`.
-- Huấn luyện mô hình, tính điểm rủi ro → chưa có entry point trong `processing/`.
+- Huấn luyện mô hình, tính điểm rủi ro → thuộc `processing/ml/` (`ML-01..ML-04`), chạy chế độ batch.
 - API và giao diện → thuộc `api/` và `frontend/`.
 
 ---
@@ -1202,8 +1199,7 @@ Các việc sau **không** do `processing/` đảm nhiệm:
 ## 13. Tài liệu liên quan
 
 - `ingestion/README.md` — kiến trúc parser và hợp đồng dữ liệu đầu vào.
-- `docs/report/2026-12-02_2330_metrics_entropy_skew.md` — báo cáo kết quả build, kiểm chứng
-  và benchmark gần nhất.
+- `docs/Phan_tich_thiet_ke_he_thong.md` — tài liệu phân tích thiết kế và kết quả kiểm thử hệ thống.
 - `README.md` — kiến trúc tổng thể dự án.
 - `config/cleaning_rules.yaml` — quy tắc lọc dữ liệu.
 - `config/repos.yaml` — danh sách repo và đường dẫn local dùng cho `verify_loc --git-sample`.
