@@ -1,0 +1,73 @@
+{
+  "test": {
+    "rows": 102098,
+    "positive_rate": 0.2143920546925503,
+    "model": {
+      "precision_at_10": {
+        "k": 10,
+        "effective_k": 10,
+        "positives": 9,
+        "precision": 0.9
+      },
+      "precision_at_20": {
+        "k": 20,
+        "effective_k": 20,
+        "positives": 19,
+        "precision": 0.95
+      },
+      "spearman_vs_label": 0.2646490310332299
+    },
+    "baseline_churn_abs": {
+      "precision_at_10": {
+        "k": 10,
+        "effective_k": 10,
+        "positives": 0,
+        "precision": 0.0
+      },
+      "precision_at_20": {
+        "k": 20,
+        "effective_k": 20,
+        "positives": 0,
+        "precision": 0.0
+      },
+      "spearman_vs_label": 0.15397442544024315,
+      "spearman_vs_model": 0.5091287914066763
+    }
+  },
+  "validation": {
+    "rows": 152382,
+    "positive_rate": 0.34844666692916487,
+    "model": {
+      "precision_at_10": {
+        "k": 10,
+        "effective_k": 10,
+        "positives": 6,
+        "precision": 0.6
+      },
+      "precision_at_20": {
+        "k": 20,
+        "effective_k": 20,
+        "positives": 13,
+        "precision": 0.65
+      },
+      "spearman_vs_label": 0.058248718474857936
+    },
+    "baseline_churn_abs": {
+      "precision_at_10": {
+        "k": 10,
+        "effective_k": 10,
+        "positives": 0,
+        "precision": 0.0
+      },
+      "precision_at_20": {
+        "k": 20,
+        "effective_k": 20,
+        "positives": 4,
+        "precision": 0.2
+      },
+      "spearman_vs_label": -0.04336647766704256,
+      "spearman_vs_model": 0.8023417548238669
+    }
+  },
+  "note": "Chỉ là evaluation hook; ngưỡng chất lượng thuộc Stage 3 (DEC-03)."
+}

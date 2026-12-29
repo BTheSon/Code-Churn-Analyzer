@@ -1,0 +1,218 @@
+[
+  {
+    "id": "sqlite",
+    "url": "http://127.0.0.1:5173/?repo=sqlite_sqlite&from=2026-08-31&to=2026-11-16&week=2026-11-16",
+    "api": {
+      "repositories": {
+        "query": "",
+        "status": 200,
+        "count": 10
+      },
+      "health": {
+        "query": "",
+        "status": 200
+      },
+      "entropy": {
+        "query": "?repo=sqlite_sqlite&from=2026-08-31&to=2026-11-16",
+        "status": 200,
+        "count": 12
+      },
+      "commits-weekly": {
+        "query": "?repo=sqlite_sqlite&from=2026-08-31&to=2026-11-16",
+        "status": 200,
+        "count": 12
+      },
+      "risk-ranking": {
+        "query": "?repo=sqlite_sqlite&week=2026-11-16&limit=100",
+        "status": 200,
+        "count": 100,
+        "first": "src/shell.c.in"
+      },
+      "churn-weekly": {
+        "query": "?repo=sqlite_sqlite&from=2026-08-31&to=2026-11-16",
+        "status": 200,
+        "count": 12
+      },
+      "authors": {
+        "query": "?repo=sqlite_sqlite&from=2026-08-31&to=2026-11-16&limit=8",
+        "status": 200,
+        "count": 8
+      }
+    },
+    "charts": 4,
+    "paths": [
+      502
+    ],
+    "bars": [
+      12,
+      12,
+      12,
+      8
+    ],
+    "rows": 10,
+    "found": true,
+    "errors": []
+  },
+  {
+    "id": "postgres",
+    "url": "http://127.0.0.1:5173/?repo=postgres_postgres&from=2026-08-31&to=2026-11-16&week=2026-11-16",
+    "api": {
+      "repositories": {
+        "query": "",
+        "status": 200,
+        "count": 10
+      },
+      "health": {
+        "query": "",
+        "status": 200
+      },
+      "entropy": {
+        "query": "?repo=postgres_postgres&from=2026-08-31&to=2026-11-16",
+        "status": 200,
+        "count": 12
+      },
+      "commits-weekly": {
+        "query": "?repo=postgres_postgres&from=2026-08-31&to=2026-11-16",
+        "status": 200,
+        "count": 12
+      },
+      "risk-ranking": {
+        "query": "?repo=postgres_postgres&week=2026-11-16&limit=100",
+        "status": 200,
+        "count": 100,
+        "first": "doc/src/sgml/config.sgml"
+      },
+      "churn-weekly": {
+        "query": "?repo=postgres_postgres&from=2026-08-31&to=2026-11-16",
+        "status": 200,
+        "count": 12
+      },
+      "authors": {
+        "query": "?repo=postgres_postgres&from=2026-08-31&to=2026-11-16&limit=8",
+        "status": 200,
+        "count": 8
+      }
+    },
+    "charts": 4,
+    "paths": [
+      503
+    ],
+    "bars": [
+      12,
+      12,
+      12,
+      8
+    ],
+    "rows": 10,
+    "found": true,
+    "errors": []
+  },
+  {
+    "id": "postgres4",
+    "url": "http://127.0.0.1:5173/?repo=postgres_postgres&from=2026-10-26&to=2026-11-16&week=2026-11-16",
+    "api": {
+      "repositories": {
+        "query": "",
+        "status": 200,
+        "count": 10
+      },
+      "health": {
+        "query": "",
+        "status": 200
+      },
+      "entropy": {
+        "query": "?repo=postgres_postgres&from=2026-10-26&to=2026-11-16",
+        "status": 200,
+        "count": 4
+      },
+      "commits-weekly": {
+        "query": "?repo=postgres_postgres&from=2026-10-26&to=2026-11-16",
+        "status": 200,
+        "count": 4
+      },
+      "risk-ranking": {
+        "query": "?repo=postgres_postgres&week=2026-11-16&limit=100",
+        "status": 200,
+        "count": 100,
+        "first": "doc/src/sgml/config.sgml"
+      },
+      "churn-weekly": {
+        "query": "?repo=postgres_postgres&from=2026-10-26&to=2026-11-16",
+        "status": 200,
+        "count": 4
+      },
+      "authors": {
+        "query": "?repo=postgres_postgres&from=2026-10-26&to=2026-11-16&limit=8",
+        "status": 200,
+        "count": 8
+      }
+    },
+    "charts": 4,
+    "paths": [
+      146
+    ],
+    "bars": [
+      4,
+      4,
+      4,
+      8
+    ],
+    "rows": 10,
+    "found": true,
+    "errors": []
+  },
+  {
+    "id": "risk",
+    "url": "http://127.0.0.1:5173/?repo=postgres_postgres&from=2026-10-26&to=2026-11-16&week=2026-11-09",
+    "api": {
+      "repositories": {
+        "query": "",
+        "status": 200,
+        "count": 10
+      },
+      "health": {
+        "query": "",
+        "status": 200
+      },
+      "entropy": {
+        "query": "?repo=postgres_postgres&from=2026-10-26&to=2026-11-16",
+        "status": 200,
+        "count": 4
+      },
+      "commits-weekly": {
+        "query": "?repo=postgres_postgres&from=2026-10-26&to=2026-11-16",
+        "status": 200,
+        "count": 4
+      },
+      "risk-ranking": {
+        "query": "?repo=postgres_postgres&week=2026-11-09&limit=100",
+        "status": 200,
+        "count": 100,
+        "first": "src/bin/pg_dump/pg_dump.c"
+      },
+      "churn-weekly": {
+        "query": "?repo=postgres_postgres&from=2026-10-26&to=2026-11-16",
+        "status": 200,
+        "count": 4
+      },
+      "authors": {
+        "query": "?repo=postgres_postgres&from=2026-10-26&to=2026-11-16&limit=8",
+        "status": 200,
+        "count": 8
+      }
+    },
+    "charts": 4,
+    "paths": [
+      146
+    ],
+    "bars": [
+      4,
+      4,
+      4,
+      8
+    ],
+    "rows": 10,
+    "found": true,
+    "errors": []
+  }
+]

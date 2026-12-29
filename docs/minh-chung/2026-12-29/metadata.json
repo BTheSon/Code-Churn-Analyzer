@@ -1,0 +1,96 @@
+{
+  "artifact_sha256": "8304f6934a1688915b9f792254909728baa042d0adc24956d68937e44b2dbd58",
+  "class_weight": "inverse_frequency",
+  "evaluation": {
+    "note": "Chỉ là evaluation hook; ngưỡng chất lượng thuộc Stage 3 (DEC-03).",
+    "test": {
+      "baseline_churn_abs": {
+        "precision_at_10": {
+          "effective_k": 10,
+          "k": 10,
+          "positives": 0,
+          "precision": 0.0
+        },
+        "precision_at_20": {
+          "effective_k": 20,
+          "k": 20,
+          "positives": 0,
+          "precision": 0.0
+        },
+        "spearman_vs_label": 0.15397442544024315,
+        "spearman_vs_model": 0.5091287914066763
+      },
+      "model": {
+        "precision_at_10": {
+          "effective_k": 10,
+          "k": 10,
+          "positives": 9,
+          "precision": 0.9
+        },
+        "precision_at_20": {
+          "effective_k": 20,
+          "k": 20,
+          "positives": 19,
+          "precision": 0.95
+        },
+        "spearman_vs_label": 0.2646490310332299
+      },
+      "positive_rate": 0.2143920546925503,
+      "rows": 102098
+    },
+    "validation": {
+      "baseline_churn_abs": {
+        "precision_at_10": {
+          "effective_k": 10,
+          "k": 10,
+          "positives": 0,
+          "precision": 0.0
+        },
+        "precision_at_20": {
+          "effective_k": 20,
+          "k": 20,
+          "positives": 4,
+          "precision": 0.2
+        },
+        "spearman_vs_label": -0.04336647766704256,
+        "spearman_vs_model": 0.8023417548238669
+      },
+      "model": {
+        "precision_at_10": {
+          "effective_k": 10,
+          "k": 10,
+          "positives": 6,
+          "precision": 0.6
+        },
+        "precision_at_20": {
+          "effective_k": 20,
+          "k": 20,
+          "positives": 13,
+          "precision": 0.65
+        },
+        "spearman_vs_label": 0.058248718474857936
+      },
+      "positive_rate": 0.34844666692916487,
+      "rows": 152382
+    }
+  },
+  "feature_version": 1,
+  "features": [
+    "churn_rel_pr",
+    "churn_count_pr",
+    "entropy_contrib_pr",
+    "n_authors_pr",
+    "recent_bugfix_frequency_pr"
+  ],
+  "label_window_weeks": 4,
+  "model_type": "risk_logistic",
+  "model_version": "risk_logistic-20261229-001",
+  "percent_rank_policy": "average",
+  "seed": 42,
+  "threshold": null,
+  "train_window": [
+    "2026-01-05",
+    "2026-06-01"
+  ],
+  "trained_at": "2026-12-29T12:13:45Z"
+}
